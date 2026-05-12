@@ -23,6 +23,13 @@ description: 会話中の調査結果・研究成果・分析内容をNotionプ�
 - 保存する内容の範囲（会話全体 or 特定の部分）
 - ページタイトル（提案してユーザーに確認）
 
+**「明示」の判定基準**:
+- 「さっきの調査結果を」「この分析を」「上の比較を」→ 範囲が特定できる → 明示扱い（確認不要）
+- 直近の会話が複数の無関係なトピックにわたっており、どれを指しているか不明 → 確認必要
+
+**明示の場合のタイトル**:
+範囲が明示扱いの場合、ページタイトルは内容から自動生成して進める（ユーザーへの確認不要）。
+
 ### Step 2: Notion Markdown仕様の取得
 
 **必須**: ページ作成前にMCPリソースを読み込む。
@@ -66,7 +73,11 @@ ReadMcpResourceTool: server=notion, uri=notion://docs/enhanced-markdown-spec
 | コードブロック | 同じ（内部のエスケープ不要） |
 
 **使用禁止の書式**:
-- callout（`::: callout` 構文）: プレーンテキストとして表示される不具合あり
+- callout（`::: callout` 構文）: `mcp__notion__notion-create-pages` でプレーンテキストとして表示される不具合あり（`notion://docs/enhanced-markdown-spec` に `<callout>` XML の記述があっても使用しないこと。スキルの指示が優先）
+
+**callout の代替方法**（優先順位順）:
+1. `**太字**` + 見出し（`##`, `###`）— 最初にこれを試みる
+2. `<span color="orange">テキスト</span>` 等のカラー指定 — 色による視覚的強調が必要な場合のみ使用
 
 ### Step 5: ページ作成
 
@@ -76,7 +87,10 @@ ReadMcpResourceTool: server=notion, uri=notion://docs/enhanced-markdown-spec
 
 ```json
 {
-  "parent": {"data_source_id": "<notion-data-source-id>"},
+  "parent": {
+    "type": "data_source_id",
+    "data_source_id": "<notion-data-source-id>"
+  },
   "pages": [
     {
       "properties": {"Name": "ページタイトル"},
