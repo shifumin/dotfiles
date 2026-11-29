@@ -85,8 +85,13 @@
         "alias": null,
         "showInLauncher": true
       },
-      "com.apple.Preview": {
+      "com.apple.Photos": {
         "shortcut": "option+p",
+        "alias": null,
+        "showInLauncher": true
+      },
+      "com.apple.Preview": {
+        "shortcut": "option+shift+p",
         "alias": null,
         "showInLauncher": true
       },
