@@ -224,7 +224,7 @@
     "language": null
   },
   "fileSearch": {
-    "enabled": false,
+    "enabled": true,
     "scopes": [
       "~"
     ],
