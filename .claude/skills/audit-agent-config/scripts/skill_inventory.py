@@ -72,7 +72,7 @@ def parse_frontmatter(text: str) -> dict[str, str]:
 def discover_default_roots() -> list[Path]:
     """Auto-discover dotfiles (from this script) and current workspace if distinct."""
     roots: list[Path] = []
-    # <repo>/.claude/skills/refactor-context/scripts/skill_inventory.py -> parents[4] is <repo>
+    # <repo>/.claude/skills/audit-agent-config/scripts/skill_inventory.py -> parents[4] is <repo>
     script_repo = Path(__file__).resolve().parents[4]
     if (script_repo / ".claude" / "skills").is_dir():
         roots.append(script_repo)

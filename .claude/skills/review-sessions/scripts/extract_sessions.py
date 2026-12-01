@@ -55,7 +55,7 @@ REJECT_MARKERS = (
     "user declined",
     "The user doesn't want",
 )
-# Match invocation at the start of a turn (not mentions like "$refactor-context $review-sessions").
+# Match invocation at the start of a turn (not mentions like "$audit-agent-config $review-sessions").
 SELF_RUN_RE = re.compile(rf"^\s*(?:<command-name>)?[/\$]{re.escape(SELF_SKILL)}(?:\b|$|<)")
 AGY_USER_REQ_RE = re.compile(r"<user_request>\s*(.*?)\s*</user_request>", re.S)
 AGY_UPPER_REQ_RE = re.compile(r"<USER_REQUEST>\s*(.*?)\s*</USER_REQUEST>", re.S)
