@@ -1,6 +1,6 @@
 ---
 name: resume-session
-description: 過去の Claude Code / Codex セッションを PR番号・チケット番号・キーワードで検索し、Herdr 内ならペインをスプリットして横で再開する（claude --resume / codex resume）。「〇〇をやっていたセッションある？」「前のセッションに移動したい」「あのセッションを横で開いて」「過去セッションを探して開き直して」「resume-session」等で使用。Herdr 外では検索結果と再開コマンドを伝えるだけにする。対象外: 今のセッションを引き継ぐ（session-handoff）、セッション全体の振り返り（review-sessions）。
+description: "過去の Claude Code / Codex セッションを PR番号・チケット番号・キーワードで検索し、Herdr 内ならペインをスプリットして横で再開する（claude --resume / codex resume）。「〇〇をやっていたセッションある？」「前のセッションに移動したい」「あのセッションを横で開いて」「過去セッションを探して開き直して」「resume-session」等で使用。Herdr 外では検索結果と再開コマンドを伝えるだけにする。対象外: 今のセッションを引き継ぐ（session-handoff）、セッション全体の振り返り（review-sessions）。"
 ---
 
 # 過去セッションを探して横で開き直す
