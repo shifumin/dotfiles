@@ -38,10 +38,12 @@
     ],
     "defaultMode": "auto"
   },
-  "model": "opus",
   "fallbackModel": [
     "sonnet"
   ],
+  "skillOverrides": {
+    "auto-mode-setup": "off"
+  },
   "hooks": {
     "PreToolUse": [
       {
@@ -124,8 +126,5 @@
   "tui": "fullscreen",
   "skipWorkflowUsageWarning": true,
   "preferredNotifChannel": "terminal_bell",
-  "remoteControlAtStartup": true,
-  "skillOverrides": {
-    "auto-mode-setup": "off"
-  }
+  "remoteControlAtStartup": true
 }
