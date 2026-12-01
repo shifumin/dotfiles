@@ -1,6 +1,6 @@
 ---
 name: memory-inventory
-description: "Claude Code の auto memory（~/.claude/projects/<project>/memory/）を実測・鮮度検証・自明化チェック・冗長/語彙整理で棚卸しする。カテゴリ単位で合意を取り、廃止は _archive/ 退避で可逆に保つ。「メモリ棚卸し」「メモリを整理して」「memory-inventory」「MEMORY.mdが太ってきた」「記憶が古い気がする」等で使用。対象外: スキル・ルール・指示書の整備（refactor-context）。"
+description: "Claude Code の auto memory（~/.claude/projects/<project>/memory/）を実測・鮮度検証・自明化チェック・冗長/語彙整理で棚卸しする。カテゴリ単位で合意を取り、廃止は _archive/ 退避で可逆に保つ。「メモリ棚卸し」「メモリを整理して」「memory-inventory」「MEMORY.mdが太ってきた」「記憶が古い気がする」等で使用。対象外: スキル・ルール・指示書の整備（audit-agent-config）。"
 ---
 
 # auto memory の棚卸し

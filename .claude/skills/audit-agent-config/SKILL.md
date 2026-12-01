@@ -1,9 +1,9 @@
 ---
-name: refactor-context
-description: "git 管理下のコンテキスト文書（Skill / Rule / AGENTS.md / Output Style）を精査し、語彙汚染・冗長・重複・AI進化で自明化した記述・スクリプトのバグを除いて再設計する。単発改善・定期横断監査・全件棚卸し・スキル棚卸しに対応。対象外: memory（memory-inventory）、会話ログ分析（review-sessions）。"
+name: audit-agent-config
+description: "git 管理下のエージェント設定・指示書（Skill / Rule / AGENTS.md / Output Style）を監査し、語彙汚染・冗長・重複・AI進化で自明化した記述・スクリプトのバグを除いて再設計する。単発改善・定期横断監査・全件棚卸し・スキル棚卸しに対応。対象外: memory（memory-inventory）、会話ログ分析（review-sessions）。"
 ---
 
-# コンテキスト文書の診断と再設計
+# エージェント設定・指示書の監査と再設計
 
 Skill・Rule・指示書・Output Style をゼロベースで見直し、元の意図や安全策を保ったまま、汚染語彙や冗長性のない簡潔な表現・一貫した構造・壊れにくい手順へ再設計する。
 
@@ -39,7 +39,7 @@ Skill・Rule・指示書・Output Style をゼロベースで見直し、元の�
 
 1. **プリスキャン**: 同梱スクリプトで前回監査以降の変更と静的シグナルを抽出する（全件表示は `--all`、他リポ追加は `--extra-root <dir>`）:
    ```bash
-   python3 -B <SKILL_DIR>/scripts/scan_context.py --workspace . [--extra-root <dir>] [--all]
+   python3 -B <SKILL_DIR>/scripts/scan_agent_config.py --workspace . [--extra-root <dir>] [--all]
    ```
    - `MEMORY_HINT:` が出たプロジェクトがあれば、報告に「対象プロジェクトで `memory-inventory` の実行を推奨」と添える（本スキルでは直接編集しない）
    - `CLEAN`（変更 0 かつシグナル 0）なら異常なし（および `MEMORY_HINT` があれば案内）を報告し、手順 5 で監査日時を記録して終了する
@@ -50,7 +50,7 @@ Skill・Rule・指示書・Output Style をゼロベースで見直し、元の�
 4. **Output Style へのフィードバック**: 今回繰り返し検出された新しい汚染パターンがあれば、必要なときだけ `.claude/output-styles/*.md` の禁止ガード追記を提案する（毎回は変更しない）
 5. **監査日時の記録**: 完了後に前回監査タイムスタンプを更新する:
    ```bash
-   python3 -B <SKILL_DIR>/scripts/scan_context.py --mark-done
+   python3 -B <SKILL_DIR>/scripts/scan_agent_config.py --mark-done
    ```
 
 ### 単発リファクタ手順

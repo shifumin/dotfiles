@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Scan agent context documents for changes and static contamination signals.
+"""Scan agent config documents for changes and static contamination signals.
 
 Usage:
-  python3 -B scan_context.py [--workspace DIR] [--extra-root DIR ...]
+  python3 -B scan_agent_config.py [--workspace DIR] [--extra-root DIR ...]
                              [--since YYYY-MM-DD | --all]
                              [--state-file PATH] [--mark-done] [--json]
 
@@ -25,7 +25,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
-DEFAULT_STATE_FILE = Path.home() / ".cache" / "refactor-context" / "last-audit.txt"
+DEFAULT_STATE_FILE = Path.home() / ".cache" / "audit-agent-config" / "last-audit.txt"
 FENCE_RE = re.compile(r"^[ \t]*(`{3,}|~{3,})")
 INLINE_CODE_RE = re.compile(r"`[^`\n]+`")
 QUOTED_SPAN_RE = re.compile(r"「[^」\n]{1,40}」")
@@ -416,7 +416,7 @@ def load_since_ts(since_arg: str | None, show_all: bool, state_file: Path) -> tu
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Scan agent context files for changes and contamination signals.")
+    parser = argparse.ArgumentParser(description="Scan agent config files for changes and contamination signals.")
     parser.add_argument("--workspace", default=".", help="Primary workspace directory to scan (default: .)")
     parser.add_argument("--extra-root", action="append", default=[], help="Additional root directory to scan (repeatable)")
     parser.add_argument("--claude-home", default=str(Path.home() / ".claude"), help="Override ~/.claude directory")
