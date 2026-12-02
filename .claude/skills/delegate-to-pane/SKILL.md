@@ -1,6 +1,6 @@
 ---
 name: delegate-to-pane
-description: このセッションで方針を決めた作業を、Herdr の新しいペインで起動した別のコーディングエージェント（既定は Codex、指定があれば Claude・Gemini など）に依頼文ファイルごと渡して任せる。「Codex に任せて」「別ペインでやらせて」「Herdr で Codex を開いて作業させて」「この修正を Codex に投げて」等で使用。Herdr 内（HERDR_ENV=1）でだけ動く。対象外: 次セッションへの引き継ぎ（session-handoff）、バックグラウンドの Codex 委譲（codex:rescue）。
+description: "このセッションで方針を決めた作業を、Herdr の新しいペインで起動した別のコーディングエージェント（既定は Codex、指定があれば Claude・Gemini など）に依頼文ファイルごと渡して任せる。「Codex に任せて」「別ペインでやらせて」「Herdr で Codex を開いて作業させて」「この修正を Codex に投げて」等で使用。Herdr 内（HERDR_ENV=1）でだけ動く。対象外: 次セッションへの引き継ぎ（session-handoff）、バックグラウンドの Codex 委譲（codex:rescue）。"
 ---
 
 # 別ペインのエージェントに作業を任せる
