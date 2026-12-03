@@ -57,6 +57,8 @@ if [ "${HERDR_ENV:-}" != "1" ]; then
   echo "Not running inside Herdr (HERDR_ENV!=1)" >&2
   exit 1
 fi
+command -v herdr >/dev/null 2>&1 || { echo "herdr is required" >&2; exit 1; }
+command -v jq >/dev/null 2>&1 || { echo "jq is required" >&2; exit 1; }
 
 if [ ! -s "$HANDOFF_FILE" ]; then
   echo "Handoff file missing or empty: $HANDOFF_FILE" >&2
@@ -73,8 +75,12 @@ if [ -z "$KIND" ]; then
   fi
 fi
 
-NAME="handoff-$(date +%m%d-%H%M%S)"
-SPLIT_OUT=$(herdr pane split --current --direction "$DIR" --cwd "$PWD" --no-focus)
+RAW_NAME="handoff-$(date +%m%d-%H%M%S)-$$"
+NAME="${RAW_NAME:0:32}"
+SPLIT_OUT=$(herdr pane split --current --direction "$DIR" --cwd "$PWD" --no-focus 2>&1) || {
+  printf 'herdr pane split failed:\n%s\n' "$SPLIT_OUT" >&2
+  exit 1
+}
 PANE=$(printf '%s\n' "$SPLIT_OUT" | jq -r '.result.pane.pane_id // empty')
 if [ -z "$PANE" ]; then
   printf 'Failed to parse pane_id from herdr pane split:\n%s\n' "$SPLIT_OUT" >&2

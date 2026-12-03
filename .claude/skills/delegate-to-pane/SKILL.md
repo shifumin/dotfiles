@@ -1,6 +1,6 @@
 ---
 name: delegate-to-pane
-description: "このセッションで方針を決めた作業を、Herdr の新しいペインで起動した別のコーディングエージェント（既定は Codex、指定があれば Claude・Gemini など）に依頼文ファイルごと渡して任せる。「Codex に任せて」「別ペインでやらせて」「Herdr で Codex を開いて作業させて」「この修正を Codex に投げて」等で使用。Herdr 内（HERDR_ENV=1）でだけ動く。対象外: 次セッションへの引き継ぎ（session-handoff）、バックグラウンドの Codex 委譲（codex:rescue）。"
+description: "方針を決めた作業を、Herdr の新ペインで起動した別エージェント（既定は Codex）へ依頼文ファイルごと任せる。「Codex に任せて」「別ペインでやらせて」「Herdr で作業させて」等で使用（HERDR_ENV=1 限定）。対象外: 次セッション引き継ぎ（session-handoff）、バックグラウンド委譲（codex:rescue）。"
 ---
 
 # 別ペインのエージェントに作業を任せる
@@ -29,13 +29,13 @@ description: "このセッションで方針を決めた作業を、Herdr の新
 
 ### 2. 依頼文をファイルに書く
 
-スクラッチパッド（なければ `$TMPDIR`）に Markdown で書く。プロンプトに直接流し込まないのは、長文の貼り付けは端末の入力上限や改行の解釈で崩れるため。
+作業用の一時ディレクトリ（無ければ `mktemp "${TMPDIR:-/tmp}/delegate-XXXXXX.md"`）に Markdown で書く。プロンプトに直接流し込まないのは、長文の貼り付けは端末の入力上限や改行の解釈で崩れるため。
 
 ```markdown
 # <作業の題名>
 
 対象: <PR URL / ブランチ / HEAD SHA>
-リポジトリ: <絶対パス>（現在のチェックアウトを切り替えてよいか）
+リポジトリ: <絶対パス>（現在のチェックアウトは切り替えない）
 
 ## 作業環境
 <worktree を作るか、どのスキル・規約に従うか、コマンドの実行方法>
@@ -72,7 +72,7 @@ herdr agent start <名前> --kind <kind> --pane <返ってきた pane_id> --time
 
 Codex は `-- --approve-for-me` を付けて起動する。承認の要求を自動レビューに回し（サンドボックスは workspace-write）、テストやコミットのたびに承認ダイアログで止まらずに最後まで進められるようにするため。`--dangerously-bypass-approvals-and-sandbox` はサンドボックスごと外れるので使わない。
 
-名前は作業が分かるもの（例: `pr123-fix`）にする。`agent_not_ready` が返ったら `agent read` で起動画面を確認し、承認ダイアログならユーザーに確認してから進める。
+名前は作業が分かるもの（例: `pr123-fix`）にする。分割直後は新ペインのシェル初期化で `agent_pane_busy` が返ることがあるため、その場合は 1 秒待って数回リトライする。`agent_not_ready` が返ったら `agent read` で起動画面を確認し、承認ダイアログならユーザーに確認してから進める。
 
 ### 4. 依頼文を渡す
 
