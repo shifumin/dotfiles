@@ -83,7 +83,7 @@ description: 現在のセッションを次のセッション向けの引き継�
 
 `test "${HERDR_ENV:-}" = 1` が成り立つときだけ行う。`herdr` の詳細なコマンド仕様は `herdr` skill と `herdr --help` に従う。
 
-1. サンドボックス外で `herdr pane layout --pane "$HERDR_PANE_ID"` を実行して分割方向を決め（横に広ければ `right`、縦に長いか狭ければ `down`）、同じサンドボックス外で起動スクリプトを実行する:
+1. `herdr pane layout --pane "$HERDR_PANE_ID"` を実行して分割方向を決め（横に広ければ `right`、縦に長いか狭ければ `down`）、起動スクリプトを実行する。どちらもサンドボックス内で動く（`settings.json` で Herdr のソケットを許可済み）。`PermissionDenied` で落ちたときだけサンドボックス外で再実行する:
    ```bash
    ~/.claude/skills/session-handoff/scripts/launch-herdr.sh \
      "$HOME/.claude/handoffs/<ファイル名>" \
