@@ -11,7 +11,7 @@ description: "このセッションで方針を決めた作業を、Herdr の新
 ## 前提
 
 - `test "${HERDR_ENV:-}" = 1` が成り立たなければ、Herdr 外であることを伝えて止める
-- `herdr` のコマンドはサンドボックス内だとソケット接続で `PermissionDenied` になるため、最初からサンドボックス外で実行する
+- `herdr` のコマンドはサンドボックス内で実行する（`settings.json` の `sandbox.network.allowUnixSockets` で Herdr のソケットを許可済み）。`PermissionDenied` で落ちたときだけサンドボックス外で再実行する
 - コマンドの詳細は `herdr` skill と `herdr --help` に従う
 
 ## 手順

@@ -39,7 +39,7 @@ PR 番号やチケットキー（`PROJ-123`）など識別性の高い語を優�
    - 1 件に絞れたら確認せず次へ進む。拮抗していれば上位 3〜5 件を「ツール・ID・最終更新・最初の発言」で示し、選んでもらう
 3. 再開・報告する
    - 検索結果の `cwd` が存在しない場合（削除済み worktree 等）は開かず、ツール・ID・元 `cwd`・ディレクトリ不在の旨を伝えて終える
-   - `test "${HERDR_ENV:-}" = 1` が成り立てば、サンドボックス外で実行する（Herdr のソケットはサンドボックス内から開けない）:
+   - `test "${HERDR_ENV:-}" = 1` が成り立てば実行する。サンドボックス内で動く（`settings.json` で Herdr のソケットを許可済み）。`PermissionDenied` で落ちたときだけサンドボックス外で再実行する:
      ```bash
      ~/.claude/skills/resume-session/scripts/open-in-herdr.sh --tool <claude|codex> --id <id> --cwd <検索結果の cwd>
      ```
