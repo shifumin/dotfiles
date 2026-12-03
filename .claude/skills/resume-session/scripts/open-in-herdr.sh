@@ -6,7 +6,7 @@
 #   --direction  split direction; default picks right for a wide pane, down otherwise
 #   --no-focus   keep focus in the calling pane
 #
-# Must run outside the sandbox (the Herdr socket is blocked inside it).
+# Runs inside the sandbox when the Herdr socket is allowed; retry outside only on PermissionDenied.
 # Prints the visible screen tail and a summary line with pane/agent IDs.
 set -euo pipefail
 

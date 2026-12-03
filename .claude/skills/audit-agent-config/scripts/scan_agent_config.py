@@ -38,7 +38,7 @@ DIARY_PHRASE_RE = re.compile(
 STRONG_EMPHASIS_RE = re.compile(
     r"(激しく|突破不能|全滅|一発で|時間を溶かす|厳禁|絶対禁止|圧倒的|絶対(?!パス|URL|日付|値|上限|下限))"
 )
-TOOL_LEAK_RE = re.compile(r"\b(AskUserQuestion|WebFetch)\b|(Read|Edit|Write) ?ツール|\bscratchpad\b")
+TOOL_LEAK_RE = re.compile(r"\b(AskUserQuestion|WebFetch)\b|(Read|Edit|Write) ?ツール|\bscratchpad\b|スクラッチパッド")
 MEMORY_LINK_RE = re.compile(r"\]\(([^)#]+\.md)\)")
 
 
