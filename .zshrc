@@ -11,13 +11,13 @@ fi
 [ -f $HOME/.zshrc.alias ] && source $HOME/.zshrc.alias
 
 # bun completions
-[ -s "/Users/shifumin/.bun/_bun" ] && source "/Users/shifumin/.bun/_bun"
+[ -s "$HOME/.bun/_bun" ] && source "$HOME/.bun/_bun"
 
 # bun
 export BUN_INSTALL="$HOME/.bun"
 export PATH="$BUN_INSTALL/bin:$PATH"
 # The following lines have been added by Docker Desktop to enable Docker CLI completions.
-fpath=(/Users/shifumin/.docker/completions $fpath)
+fpath=("$HOME/.docker/completions" $fpath)
 autoload -Uz compinit
 compinit
 # End of Docker CLI completions
