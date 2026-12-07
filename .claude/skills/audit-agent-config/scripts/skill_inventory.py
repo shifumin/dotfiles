@@ -2,7 +2,7 @@
 """Collect skill inventory metrics across skill repositories and local agent logs.
 
 Outputs for each skill:
-  - scope (own vs vendored) and description character length (plus totals)
+  - scope (own vs vendored), description character length, and markdown line counts (SKILL.md + references/*.md)
   - invocation counts across Claude Code, Codex, and Antigravity (incl. T3 Code),
     split into manual ($skill / /skill / <command-name>) and auto (Skill tool / .agents/skills SKILL.md read),
     excluding subagent sidechains and deduplicating manual+auto within the same user turn
@@ -123,6 +123,21 @@ def get_last_updated(repo_root: Path, skill_dir: Path) -> str:
         return "-"
 
 
+def count_ref_lines(skill_dir: Path) -> int:
+    refs_dir = skill_dir / "references"
+    if not refs_dir.is_dir():
+        return 0
+    total = 0
+    for ref_md in sorted(refs_dir.rglob("*.md")):
+        if not ref_md.is_file() or ref_md.name.startswith("."):
+            continue
+        try:
+            total += len(ref_md.read_text(encoding="utf-8", errors="replace").splitlines())
+        except OSError:
+            continue
+    return total
+
+
 def collect_skills(roots: list[Path]) -> list[dict[str, Any]]:
     """Scan skill directories under each root (deduplicating internal symlinks, skipping external ones)."""
     skills: list[dict[str, Any]] = []
@@ -171,6 +186,8 @@ def collect_skills(roots: list[Path]) -> list[dict[str, Any]]:
                         "dir_name": real_dir.name,
                         "scope": scope,
                         "description_len": len(desc),
+                        "lines": len(text.splitlines()),
+                        "ref_lines": count_ref_lines(real_dir),
                         "disable_model_invocation": dmi,
                         "by_tool": {t: {"manual": 0, "auto": 0} for t in TOOLS},
                         "manual_count": 0,
@@ -615,6 +632,10 @@ def fmt_ma(pair: dict[str, int]) -> str:
     return "-" if (m == 0 and a == 0) else f"{m}/{a}"
 
 
+def fmt_lines(lines: int, ref_lines: int) -> str:
+    return f"{lines}+{ref_lines}" if ref_lines else str(lines)
+
+
 def fmt_log_summary(tool: str, meta: dict[str, Any]) -> str:
     span = f"{meta['oldest_date'] or '-'}..{meta['newest_date'] or '-'}"
     return f"{tool}={meta['log_files']} ({span})"
@@ -634,8 +655,8 @@ def format_markdown(skills: list[dict[str, Any]], logs_meta: dict[str, dict[str,
         ),
         f"Logs (M/A = Manual/Auto): {log_parts}",
         "",
-        "| Repo | Skill | Scope | Desc | Claude | Codex | AGY | Manual | Auto | Total | DMI | Referenced By | Last Updated |",
-        "|---|---|---|---:|---:|---:|---:|---:|---:|---:|---|---|---|",
+        "| Repo | Skill | Scope | Desc | Lines | Claude | Codex | AGY | Manual | Auto | Total | DMI | Referenced By | Last Updated |",
+        "|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---|---|---|",
     ]
     for s in sorted(skills, key=lambda x: (x["repo"], x["name"])):
         total = s["manual_count"] + s["auto_count"]
@@ -643,7 +664,7 @@ def format_markdown(skills: list[dict[str, Any]], logs_meta: dict[str, dict[str,
         refs = ", ".join(s["referenced_by"]) if s["referenced_by"] else "-"
         bt = s["by_tool"]
         lines.append(
-            f"| {s['repo']} | {s['name']} | {s['scope']} | {s['description_len']} | "
+            f"| {s['repo']} | {s['name']} | {s['scope']} | {s['description_len']} | {fmt_lines(s['lines'], s['ref_lines'])} | "
             f"{fmt_ma(bt['claude'])} | {fmt_ma(bt['codex'])} | {fmt_ma(bt['antigravity'])} | "
             f"{s['manual_count']} | {s['auto_count']} | {total} | "
             f"{dmi} | {refs} | {s['last_updated']} |"
@@ -727,6 +748,8 @@ def main(argv: list[str] | None = None) -> int:
                     "name": s["name"],
                     "scope": s["scope"],
                     "description_len": s["description_len"],
+                    "lines": s["lines"],
+                    "ref_lines": s["ref_lines"],
                     "disable_model_invocation": s["disable_model_invocation"],
                     "by_tool": s["by_tool"],
                     "manual_count": s["manual_count"],

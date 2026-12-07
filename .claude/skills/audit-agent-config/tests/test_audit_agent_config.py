@@ -253,7 +253,11 @@ class TestSkillInventory(unittest.TestCase):
         self.base = Path(tmp.name).resolve()
         self.repo = self.base / "repo"
         self.repo.mkdir()
-        write_skill(self.repo, "alpha", desc="Alpha skill", body="Calls push when asked.\n")
+        alpha_md = write_skill(self.repo, "alpha", desc="Alpha skill", body="Calls push when asked.\n")
+        alpha_refs = alpha_md.parent / "references"
+        alpha_refs.mkdir()
+        (alpha_refs / "detail.md").write_text("## Detail\nLine 1\nLine 2\n", encoding="utf-8")
+        (alpha_refs / ".hidden.md").write_text("ignored\n", encoding="utf-8")
         write_skill(self.repo, "push", desc="Push changes")
         write_skill(self.repo, "herdr", desc="Vendored herdr skill")
         (self.repo / "AGENTS.md").write_text("Run git push normally, or invoke alpha shortcut.\n", encoding="utf-8")
@@ -444,7 +448,9 @@ class TestSkillInventory(unittest.TestCase):
 
         by_skill = {s["name"]: s for s in payload["skills"]}
 
-        # alpha: claude 1/0, codex 0/1, agy 1/0 -> manual=2, auto=1, referenced by AGENTS.md
+        # alpha: claude 1/0, codex 0/1, agy 1/0 -> manual=2, auto=1, referenced by AGENTS.md, 6L SKILL.md + 3L references
+        self.assertEqual(by_skill["alpha"]["lines"], 6)
+        self.assertEqual(by_skill["alpha"]["ref_lines"], 3)
         self.assertEqual(by_skill["alpha"]["by_tool"]["claude"], {"manual": 1, "auto": 0})
         self.assertEqual(by_skill["alpha"]["by_tool"]["codex"], {"manual": 0, "auto": 1})
         self.assertEqual(by_skill["alpha"]["by_tool"]["antigravity"], {"manual": 1, "auto": 0})
@@ -452,6 +458,8 @@ class TestSkillInventory(unittest.TestCase):
         self.assertEqual(by_skill["alpha"]["referenced_by"], ["AGENTS.md"])
 
         # push: claude 0/1, codex 1/0, agy 0/1 -> manual=1, auto=2; "git push" in AGENTS.md NOT counted as reference!
+        self.assertEqual(by_skill["push"]["lines"], 7)
+        self.assertEqual(by_skill["push"]["ref_lines"], 0)
         self.assertEqual(by_skill["push"]["by_tool"]["claude"], {"manual": 0, "auto": 1})
         self.assertEqual(by_skill["push"]["by_tool"]["codex"], {"manual": 1, "auto": 0})
         self.assertEqual(by_skill["push"]["by_tool"]["antigravity"], {"manual": 0, "auto": 1})
@@ -461,6 +469,22 @@ class TestSkillInventory(unittest.TestCase):
         # herdr: vendored, referenced by hooks/remind.sh
         self.assertEqual(by_skill["herdr"]["scope"], "vendored")
         self.assertEqual(by_skill["herdr"]["referenced_by"], ["hooks/remind.sh"])
+
+        # Markdown output formats Lines as N+M when references/*.md exist and N otherwise
+        md_code, md_out, md_err = run_inventory(
+            "--root",
+            str(self.repo),
+            "--claude-projects-dir",
+            str(self.base / "claude_projects"),
+            "--codex-sessions-dir",
+            str(self.base / "codex_sessions"),
+            "--antigravity-dir",
+            str(agy_root),
+        )
+        self.assertEqual(md_code, 0, md_err)
+        self.assertIn("| Desc | Lines | Claude |", md_out)
+        self.assertIn("| repo | alpha | own | 11 | 6+3 |", md_out)
+        self.assertIn("| repo | push | own | 12 | 7 |", md_out)
 
     def test_missing_roots_exits_nonzero(self) -> None:
         with mock.patch.object(skill_inventory, "discover_default_roots", return_value=[]):
