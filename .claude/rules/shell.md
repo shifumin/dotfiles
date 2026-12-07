@@ -2,7 +2,7 @@
 
 ## Bash tool runs zsh
 
-zsh does not word-split unquoted variables (`for x in $LIST` loops once; `$CMD args` is one command name) and aborts on unmatched globs (`no matches found`). Run scripts that rely on bash semantics inside `bash <<'SCRIPT' ... SCRIPT`.
+The `Bash` tool executes `zsh`, which does not word-split unquoted variables (`for x in $LIST` loops once; `$CMD args` is one command name) and aborts on unmatched globs (`no matches found`). Wrap scripts that rely on bash semantics in `bash <<'SCRIPT' ... SCRIPT`.
 
 ## Non-ASCII scripts
 

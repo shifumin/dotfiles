@@ -649,7 +649,7 @@ def collect_repo_config_sources(roots: list[Path]) -> list[tuple[str, str]]:
     for root in roots:
         resolved = root.resolve()
         prefix = f"{resolved.name}:" if multi else ""
-        for doc_name in ("AGENTS.md", "CLAUDE.md", "GEMINI.md"):
+        for doc_name in ("AGENTS.md", ".agents/AGENTS.md", "CLAUDE.md", "GEMINI.md"):
             p = resolved / doc_name
             if p.is_file():
                 try:

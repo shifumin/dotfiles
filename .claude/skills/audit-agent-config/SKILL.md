@@ -106,7 +106,7 @@ description: "git 管理下のエージェント設定・指示書（Skill / Rul
   - モデルが推論できない固有の判断基準（個人の好み・閾値・誤検出除外など）・エッジケース対策・安全策（削除禁止、再送禁止、確認必須など）を落とさない（汎用的な専門知・観点列挙とは区別する）
   - 公開リポジトリでは実名・固有ホームパス・社内情報・機密を書かない（`~`・`$HOME`・プレースホルダを使う）
 - **Rule / 指示書 / Output Style**:
-  - 生成物があるリポジトリでは再生成とドリフト検証を行う（`dotfiles` の `AGENTS.md` / `.claude/output-styles/*.md` 更新時は `.codex/build-agents.sh` と `--check`）
+  - 生成物があるリポジトリでは再生成とドリフト検証を行う（`dotfiles` の `.agents/AGENTS.md` / `.claude/output-styles/*.md` 更新時は `.codex/build-agents.sh` と `--check`）
 - **Skill / スクリプト**:
   - `name` をディレクトリ名と一致させ、`description` に `: ` や `#` を含む場合はダブルクォートで囲む。変更後は厳格な YAML 検証を通す（`dotfiles` は `mise exec -- ./scripts/validate-skill-frontmatter.sh`、個人 vault は `mise exec -- ./.agents/sync-skills.sh --check`）
   - スキルの追加・改名・削除時はリンク同期と参照更新まで行う（`dotfiles` は `./setup.sh`、個人 vault は `.agents/sync-skills.sh` 実行とリポジトリ全体の旧名 `grep`）
