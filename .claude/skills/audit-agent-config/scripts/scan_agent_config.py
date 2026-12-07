@@ -2,16 +2,20 @@
 """Scan agent config documents for changes and static contamination signals.
 
 Usage:
-  python3 -B scan_agent_config.py [--workspace DIR] [--extra-root DIR ...]
-                             [--since YYYY-MM-DD | --all]
-                             [--state-file PATH] [--mark-done] [--json]
+  /usr/bin/env python3 -B -I scan_agent_config.py
+      [--workspace DIR] [--extra-root DIR ...]
+      [--since YYYY-MM-DD | --all]
+      [--include-third-party] [--include-generated]
+      [--state-file PATH] [--mark-done] [--json]
 
 Scans:
-  - Global ~/.claude/ and ~/.gemini/ instructions, rules, output-styles, and skills
-  - Workspace (and repo roots under --extra-root): AGENTS.md, CLAUDE.md, CLAUDE.local.md,
-    .claude/{rules,agent_docs,skills,commands,output-styles}, .gemini/skills
-  - Checks ~/.claude/projects/*/memory/ for index/contamination hints (delegates cleanup to memory-inventory)
-Skips generated files marked with "GENERATED FILE".
+  - Global ~/.claude/ and ~/.agents/ (plus ~/.gemini/ if present): instructions, rules, output-styles, skills
+  - Workspace (and repo roots under --extra-root): AGENTS.md, CLAUDE.md, GEMINI.md, CLAUDE.local.md
+    across repo hierarchy, plus .{claude,agents,gemini}/{rules,agent_docs,skills,commands,output-styles}
+  - Skill subdirectories: references/*.md (prose + change tracking) and scripts/* (change tracking)
+  - ~/.claude/projects/*/memory/ for index/contamination hints (delegates cleanup to memory-inventory)
+Skips generated files ("GENERATED FILE") unless --include-generated, and skips third-party / vendored
+skills unless --include-third-party.
 """
 
 from __future__ import annotations
@@ -22,11 +26,24 @@ import json
 import re
 import subprocess
 import sys
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-DEFAULT_STATE_FILE = Path.home() / ".cache" / "audit-agent-config" / "last-audit.txt"
-FENCE_RE = re.compile(r"^[ \t]*(`{3,}|~{3,})")
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from _common import (  # noqa: E402
+    classify_skill_origin,
+    is_under,
+    load_skill_lock_names,
+    parse_frontmatter,
+    strip_fences,
+)
+
+CACHE_DIR = Path.home() / ".cache" / "audit-agent-config"
+DEFAULT_STATE_FILE = CACHE_DIR / "state.json"
+LEGACY_STATE_FILE = CACHE_DIR / "last-audit.txt"
+GLOBAL_SCOPE_KEY = "__global__"
+
 INLINE_CODE_RE = re.compile(r"`[^`\n]+`")
 QUOTED_SPAN_RE = re.compile(r"「[^」\n]{1,40}」")
 
@@ -36,45 +53,25 @@ DIARY_PHRASE_RE = re.compile(
     re.I,
 )
 STRONG_EMPHASIS_RE = re.compile(
-    r"(激しく|突破不能|全滅|一発で|時間を溶かす|厳禁|絶対禁止|圧倒的|絶対(?!パス|URL|日付|値|上限|下限))"
+    r"(激しく|突破不能|全滅|一発で|時間を溶かす|厳禁|絶対禁止|圧倒的|絶対(?!パス|URL|日付|時刻|値|上限|下限|参照|座標|評価))"
 )
-TOOL_LEAK_RE = re.compile(r"\b(AskUserQuestion|WebFetch)\b|(Read|Edit|Write) ?ツール|\bscratchpad\b|スクラッチパッド")
+CLAUDE_TOOL_LEAK_RE = re.compile(r"\b(AskUserQuestion|WebFetch)\b|(Read|Edit|Write) ?ツール")
+SCRATCHPAD_LEAK_RE = re.compile(r"\bscratchpad\b|スクラッチパッド", re.I)
+SLASH_ARG_RE = re.compile(r"\$[0-9](?![0-9])")
 MEMORY_LINK_RE = re.compile(r"\]\(([^)#]+\.md)\)")
+
+
+@dataclass(frozen=True)
+class Candidate:
+    kind: str
+    path: Path
+    origin: str = "own"
+    skill_dir: Path | None = None
 
 
 def is_generated_file(text: str) -> bool:
     head = "\n".join(text.splitlines()[:8])
     return "GENERATED FILE" in head
-
-
-def strip_fences_and_frontmatter(text: str) -> tuple[str, str]:
-    """Return (frontmatter_text, body_without_code_fences)."""
-    lines = text.splitlines()
-    start = 0
-    fm_lines: list[str] = []
-    if lines and lines[0].strip() == "---":
-        for i in range(1, len(lines)):
-            if lines[i].strip() == "---":
-                fm_lines = lines[1:i]
-                start = i + 1
-                break
-
-    body_lines: list[str] = []
-    fence_char: str | None = None
-    fence_len = 0
-    for line in lines[start:]:
-        if fence_char is not None:
-            if re.match(rf"^[ \t]*{re.escape(fence_char)}{{{fence_len},}}[ \t]*$", line):
-                fence_char = None
-                fence_len = 0
-            continue
-        m = FENCE_RE.match(line)
-        if m:
-            fence_char = m.group(1)[0]
-            fence_len = len(m.group(1))
-            continue
-        body_lines.append(line)
-    return "\n".join(fm_lines), "\n".join(body_lines)
 
 
 def clean_prose_for_signals(body: str) -> str:
@@ -87,30 +84,49 @@ def clean_prose_for_signals(body: str) -> str:
     return "\n".join(cleaned_lines)
 
 
+def count_tool_leaks(raw_body_no_fences: str) -> int:
+    """Count tool-specific terms leaked into multi-agent files, allowing lines explicitly scoped to Claude Code."""
+    hits = 0
+    for raw_line in raw_body_no_fences.splitlines():
+        cleaned = QUOTED_SPAN_RE.sub("", INLINE_CODE_RE.sub("", raw_line))
+        hits += len(SCRATCHPAD_LEAK_RE.findall(cleaned))
+        if "Claude Code" not in raw_line:
+            hits += len(CLAUDE_TOOL_LEAK_RE.findall(cleaned))
+    return hits
+
+
 class GitHelper:
-    """Cache git root and remote slug per directory to minimize subprocess calls."""
+    """Cache git root, remote slug, and path timestamps to minimize subprocess calls."""
 
     def __init__(self) -> None:
         self._dir_to_root: dict[Path, str | None] = {}
         self._root_to_slug: dict[str, str] = {}
 
-    def _repo_root(self, directory: Path) -> str | None:
-        if directory in self._dir_to_root:
-            return self._dir_to_root[directory]
+    def repo_root(self, directory: Path) -> str | None:
         try:
-            proc = subprocess.run(
-                ["git", "-C", str(directory), "rev-parse", "--show-toplevel"],
-                capture_output=True,
-                text=True,
-                timeout=5,
-            )
-            root = proc.stdout.strip() if proc.returncode == 0 else None
-        except (OSError, subprocess.TimeoutExpired):
-            root = None
-        self._dir_to_root[directory] = root
+            resolved_dir = directory.resolve()
+        except OSError:
+            resolved_dir = directory
+        if resolved_dir in self._dir_to_root:
+            return self._dir_to_root[resolved_dir]
+        root: str | None = None
+        if resolved_dir.is_dir():
+            try:
+                proc = subprocess.run(
+                    ["git", "-C", str(resolved_dir), "rev-parse", "--show-toplevel"],
+                    capture_output=True,
+                    text=True,
+                    timeout=5,
+                    check=False,
+                )
+                if proc.returncode == 0 and proc.stdout.strip():
+                    root = str(Path(proc.stdout.strip()).resolve())
+            except (OSError, subprocess.TimeoutExpired):
+                root = None
+        self._dir_to_root[resolved_dir] = root
         return root
 
-    def _repo_slug(self, repo_root: str) -> str:
+    def repo_slug(self, repo_root: str) -> str:
         if repo_root in self._root_to_slug:
             return self._root_to_slug[repo_root]
         slug = ""
@@ -120,6 +136,7 @@ class GitHelper:
                 capture_output=True,
                 text=True,
                 timeout=5,
+                check=False,
             )
             if proc.returncode == 0:
                 url = proc.stdout.strip().removesuffix(".git")
@@ -130,48 +147,77 @@ class GitHelper:
         self._root_to_slug[repo_root] = slug
         return slug
 
-    def info(self, path: Path) -> tuple[str, float | None]:
-        repo_root = self._repo_root(path.parent)
-        if not repo_root:
-            return "", None
-        slug = self._repo_slug(repo_root)
-        ts: float | None = None
+    def latest_commit_ts(self, repo_root: str, target: Path) -> float | None:
         try:
             proc = subprocess.run(
-                ["git", "-C", repo_root, "log", "-1", "--format=%ct", "--", str(path)],
+                ["git", "-C", repo_root, "log", "-1", "--format=%ct", "--", str(target)],
                 capture_output=True,
                 text=True,
                 timeout=5,
+                check=False,
             )
             if proc.returncode == 0 and proc.stdout.strip().isdigit():
-                ts = float(proc.stdout.strip())
+                return float(proc.stdout.strip())
         except (OSError, subprocess.TimeoutExpired):
             pass
-        return slug, ts
+        return None
+
+    def info(self, path: Path) -> tuple[str | None, str, float | None]:
+        root = self.repo_root(path.parent)
+        if not root:
+            return None, "", None
+        return root, self.repo_slug(root), self.latest_commit_ts(root, path)
+
+    def find_hierarchical_docs(self, repo_dir: Path) -> list[Path]:
+        root = self.repo_root(repo_dir)
+        if not root or Path(root) != repo_dir.resolve():
+            return []
+        try:
+            proc = subprocess.run(
+                [
+                    "git",
+                    "-C",
+                    root,
+                    "ls-files",
+                    "-co",
+                    "--exclude-standard",
+                    "--",
+                    ":(glob)**/AGENTS.md",
+                    ":(glob)**/CLAUDE.md",
+                    ":(glob)**/GEMINI.md",
+                    ":(glob)**/CLAUDE.local.md",
+                ],
+                capture_output=True,
+                text=True,
+                timeout=5,
+                check=False,
+            )
+            if proc.returncode == 0:
+                return [Path(root) / rel for rel in proc.stdout.splitlines() if rel.strip()]
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+        return []
 
 
-def parse_skill_description(fm: str) -> tuple[str, bool]:
-    """Return (description text, is_multiline)."""
-    lines = fm.splitlines()
-    for i, line in enumerate(lines):
-        if line.startswith("description:"):
-            val = line.split(":", 1)[1].strip()
-            if val in (">", "|", ">-", "|-", ""):
-                parts: list[str] = []
-                for nxt in lines[i + 1 :]:
-                    if nxt.startswith((" ", "\t")):
-                        parts.append(nxt.strip())
-                    else:
-                        break
-                return " ".join(parts), len(parts) > 1
-            parts = [val.strip("\"'")]
-            for nxt in lines[i + 1 :]:
-                if nxt.startswith((" ", "\t")):
-                    parts.append(nxt.strip())
-                else:
-                    break
-            return " ".join(parts), len(parts) > 1
-    return "", False
+def latest_subtree_ts(directory: Path, git_helper: GitHelper, repo_root: str | None) -> float | None:
+    """Return max(file mtimes, latest git commit) across non-cache files under directory."""
+    if not directory.is_dir():
+        return None
+    ts_candidates: list[float] = []
+    for p in directory.rglob("*"):
+        if not p.is_file():
+            continue
+        if "__pycache__" in p.parts or p.suffix in (".pyc", ".pyo") or p.name.startswith("."):
+            continue
+        try:
+            ts_candidates.append(p.stat().st_mtime)
+        except OSError:
+            continue
+    if repo_root:
+        commit_ts = git_helper.latest_commit_ts(repo_root, directory)
+        if commit_ts is not None:
+            ts_candidates.append(commit_ts)
+    return max(ts_candidates) if ts_candidates else None
 
 
 def collect_memory_hints(claude_home: Path) -> list[dict[str, Any]]:
@@ -184,18 +230,15 @@ def collect_memory_hints(claude_home: Path) -> list[dict[str, Any]]:
         mem_dir = proj_dir / "memory"
         if not mem_dir.is_dir():
             continue
-        signals: list[str] = []
-        idx_signals = check_memory_dir(mem_dir)
-        for s_list in idx_signals.values():
-            signals.extend(s_list)
+        signals = check_memory_dir(mem_dir)
 
         prose_flagged = 0
         for p in sorted(mem_dir.glob("*.md")):
             if p.name.startswith(".") or p.name == "MEMORY.md":
                 continue
             text = p.read_text(encoding="utf-8", errors="replace")
-            _, body = strip_fences_and_frontmatter(text)
-            prose = clean_prose_for_signals(body)
+            fm = parse_frontmatter(text)
+            prose = clean_prose_for_signals(strip_fences(fm.body))
             if STRONG_EMPHASIS_RE.search(prose) or DIARY_PHRASE_RE.search(prose):
                 prose_flagged += 1
         if prose_flagged:
@@ -206,60 +249,30 @@ def collect_memory_hints(claude_home: Path) -> list[dict[str, Any]]:
     return hints
 
 
-def check_memory_dir(mem_dir: Path) -> dict[Path, list[str]]:
+def check_memory_dir(mem_dir: Path) -> list[str]:
     """Return index-level signals (limits, broken links, orphan files) for a memory directory."""
-    extra: dict[Path, list[str]] = {}
     idx_file = mem_dir / "MEMORY.md"
     if not idx_file.is_file():
-        return extra
+        return []
 
     md_files = [p for p in sorted(mem_dir.glob("*.md")) if not p.name.startswith(".")]
     idx_text = idx_file.read_text(encoding="utf-8", errors="replace")
     idx_lines = len(idx_text.splitlines())
     idx_bytes = idx_file.stat().st_size
 
-    idx_signals: list[str] = []
+    signals: list[str] = []
     if idx_lines > 180 or idx_bytes > 20480:
-        idx_signals.append(f"memory_index_near_limit({idx_lines}L/{idx_bytes}B)")
+        signals.append(f"memory_index_near_limit({idx_lines}L/{idx_bytes}B)")
 
     linked = {Path(m).name for m in MEMORY_LINK_RE.findall(idx_text)}
     actual = {p.name for p in md_files if p.name != "MEMORY.md"}
     missing = sorted(linked - actual)
     orphans = sorted(actual - linked)
     if missing:
-        idx_signals.append(f"broken_links({','.join(missing[:3])})")
+        signals.append(f"broken_links({','.join(missing[:3])})")
     if orphans:
-        idx_signals.append(f"orphan_files({','.join(orphans[:3])})")
-    if idx_signals:
-        extra[idx_file.resolve()] = idx_signals
-    return extra
-
-
-def collect_repo_context(repo_dir: Path, add_fn) -> None:
-    """Collect context files directly from a repo root (avoids walking unrelated subtrees)."""
-    if not repo_dir.is_dir():
-        return
-    add_fn("rule", repo_dir / "AGENTS.md")
-    add_fn("rule", repo_dir / "CLAUDE.md")
-    add_fn("rule", repo_dir / "GEMINI.md")
-    add_fn("local-rule", repo_dir / "CLAUDE.local.md")
-
-    for cfg_name in (".claude", ".gemini"):
-        cfg = repo_dir / cfg_name
-        if not cfg.is_dir():
-            continue
-        add_fn("rule", cfg / "CLAUDE.md")
-        add_fn("rule", cfg / "GEMINI.md")
-        for sub, kind in (("rules", "rule"), ("agent_docs", "rule"), ("commands", "command"), ("output-styles", "output-style")):
-            d = cfg / sub
-            if d.is_dir():
-                for p in sorted(d.glob("*.md")):
-                    add_fn(kind, p)
-        skills_dir = cfg / "skills"
-        if skills_dir.is_dir():
-            for d in sorted(skills_dir.iterdir()):
-                if d.is_dir():
-                    add_fn("skill", d / "SKILL.md")
+        signals.append(f"orphan_files({','.join(orphans[:3])})")
+    return signals
 
 
 def discover_repo_roots(root: Path, max_depth: int = 3) -> list[Path]:
@@ -275,6 +288,7 @@ def discover_repo_roots(root: Path, max_depth: int = 3) -> list[Path]:
             or (cur / "CLAUDE.md").is_file()
             or (cur / "GEMINI.md").is_file()
             or (cur / ".claude").is_dir()
+            or (cur / ".agents").is_dir()
             or (cur / ".gemini").is_dir()
         ):
             roots.append(cur)
@@ -293,126 +307,327 @@ def collect_candidates(
     workspace: Path | None,
     extra_roots: list[Path],
     claude_home: Path,
+    agents_home: Path,
     gemini_home: Path,
-) -> list[tuple[str, Path]]:
-    found: list[tuple[str, Path]] = []
-    seen: set[Path] = set()
+    git_helper: GitHelper,
+    include_third_party: bool = False,
+) -> tuple[list[Candidate], set[Path], set[str]]:
+    """Return (candidates, skipped_third_party_dirs, covered_scope_keys)."""
+    found: list[Candidate] = []
+    seen_files: set[Path] = set()
+    skipped_third_party: set[Path] = set()
+    covered_scopes: set[str] = set()
+    lock_names = load_skill_lock_names(agents_home)
 
-    def add(kind: str, p: Path) -> None:
+    def add_file(kind: str, p: Path, origin: str = "own", skill_dir: Path | None = None) -> None:
         if not p.is_file():
             return
         try:
             real = p.resolve()
         except OSError:
             return
-        if real in seen:
+        if real in seen_files:
             return
-        seen.add(real)
-        found.append((kind, real))
+        seen_files.add(real)
+        found.append(Candidate(kind=kind, path=real, origin=origin, skill_dir=skill_dir))
 
-    # 1. Global ~/.claude and ~/.gemini
-    for home_cfg in (claude_home, gemini_home):
+    def add_skill_dir(d: Path, commands_dir: Path | None = None) -> None:
+        if d.name.startswith(".") or not d.is_dir():
+            return
+        # Skip sync-skills.sh auto-generated wrappers when the source .claude/commands/<c>.md exists.
+        if d.name.startswith("source-command-") and commands_dir is not None:
+            cmd_name = d.name.removeprefix("source-command-")
+            if (commands_dir / f"{cmd_name}.md").is_file():
+                return
+        skill_md = d / "SKILL.md"
+        if not skill_md.is_file():
+            return
+        try:
+            real_dir = d.resolve()
+        except OSError:
+            return
+        origin = classify_skill_origin(d, claude_home, agents_home, lock_names)
+        if origin in ("vendored", "third-party") and not include_third_party:
+            skipped_third_party.add(real_dir)
+            return
+        add_file("skill", skill_md, origin=origin, skill_dir=real_dir)
+        refs_dir = real_dir / "references"
+        if refs_dir.is_dir():
+            for ref_md in sorted(refs_dir.rglob("*.md")):
+                if not ref_md.name.startswith("."):
+                    add_file("skill-ref", ref_md, origin=origin)
+
+    def collect_repo_context(repo_dir: Path) -> None:
+        if not repo_dir.is_dir():
+            return
+        resolved_repo = repo_dir.resolve()
+        root = git_helper.repo_root(resolved_repo)
+        covered_scopes.add(root if root else str(resolved_repo))
+
+        add_file("rule", resolved_repo / "AGENTS.md")
+        add_file("rule", resolved_repo / "CLAUDE.md")
+        add_file("rule", resolved_repo / "GEMINI.md")
+        add_file("local-rule", resolved_repo / "CLAUDE.local.md")
+
+        for doc in git_helper.find_hierarchical_docs(resolved_repo):
+            doc_kind = "local-rule" if doc.name == "CLAUDE.local.md" else "rule"
+            add_file(doc_kind, doc)
+
+        commands_dir = resolved_repo / ".claude" / "commands"
+        for cfg_name in (".claude", ".agents", ".gemini"):
+            cfg = resolved_repo / cfg_name
+            if not cfg.is_dir():
+                continue
+            add_file("rule", cfg / "CLAUDE.md")
+            add_file("rule", cfg / "GEMINI.md")
+            for sub, kind in (
+                ("rules", "rule"),
+                ("agent_docs", "agent-doc"),
+                ("commands", "command"),
+                ("output-styles", "output-style"),
+            ):
+                sub_dir = cfg / sub
+                if sub_dir.is_dir():
+                    for p in sorted(sub_dir.glob("*.md")):
+                        if not p.name.startswith("."):
+                            add_file(kind, p)
+            skills_dir = cfg / "skills"
+            if skills_dir.is_dir():
+                for d in sorted(skills_dir.iterdir()):
+                    add_skill_dir(d, commands_dir=commands_dir)
+
+    # 1. Global ~/.claude, ~/.agents, and ~/.gemini
+    global_repos: list[Path] = []
+    for home_cfg in (claude_home, agents_home, gemini_home):
         if not home_cfg.is_dir():
             continue
-        add("rule", home_cfg / "CLAUDE.md")
-        add("rule", home_cfg / "GEMINI.md")
-        for sub, kind in (("rules", "rule"), ("output-styles", "output-style")):
-            d = home_cfg / sub
-            if d.is_dir():
-                for p in sorted(d.glob("*.md")):
-                    add(kind, p)
+        covered_scopes.add(GLOBAL_SCOPE_KEY)
+        if home_cfg != agents_home:
+            for doc_name in ("CLAUDE.md", "GEMINI.md"):
+                doc_p = home_cfg / doc_name
+                add_file("rule", doc_p)
+                if doc_p.is_symlink() and doc_p.is_file():
+                    target_root = git_helper.repo_root(doc_p.resolve().parent)
+                    if target_root:
+                        global_repos.append(Path(target_root))
+            for sub, kind in (("rules", "rule"), ("output-styles", "output-style")):
+                sub_dir = home_cfg / sub
+                if sub_dir.is_dir():
+                    for p in sorted(sub_dir.glob("*.md")):
+                        if not p.name.startswith("."):
+                            add_file(kind, p)
         skills_dir = home_cfg / "skills"
         if skills_dir.is_dir():
             for d in sorted(skills_dir.iterdir()):
-                if d.is_dir():
-                    add("skill", d / "SKILL.md")
+                add_skill_dir(d)
+
+    for grepo in global_repos:
+        collect_repo_context(grepo)
 
     # 2. Workspace and extra roots
-    if workspace is not None:
-        collect_repo_context(workspace, add)
+    if workspace is not None and workspace.is_dir():
+        ws_root = git_helper.repo_root(workspace)
+        collect_repo_context(Path(ws_root) if ws_root else workspace)
     for root in extra_roots:
         for repo_dir in discover_repo_roots(root):
-            collect_repo_context(repo_dir, add)
+            collect_repo_context(repo_dir)
 
-    return found
+    for cand in found:
+        c_root = git_helper.repo_root(cand.path.parent)
+        if c_root:
+            covered_scopes.add(c_root)
+
+    return found, skipped_third_party, covered_scopes
+
+
+def scope_key_for_path(
+    path: Path,
+    git_helper: GitHelper,
+    non_git_roots: list[Path],
+) -> str:
+    root = git_helper.repo_root(path.parent)
+    if root:
+        return root
+    for r in non_git_roots:
+        if is_under(path, r):
+            return str(r)
+    return GLOBAL_SCOPE_KEY
+
+
+def parse_iso_ts(raw: str) -> float | None:
+    try:
+        return dt.datetime.fromisoformat(raw.strip()).timestamp()
+    except ValueError:
+        return None
+
+
+def load_state_data(state_file: Path, allow_legacy_fallback: bool) -> dict[str, Any]:
+    """Load per-root audit state JSON (with transparent fallback from plain-text timestamp)."""
+    target = state_file
+    if not target.is_file() and allow_legacy_fallback and LEGACY_STATE_FILE.is_file():
+        target = LEGACY_STATE_FILE
+    if not target.is_file():
+        return {"roots": {}, "default_since": None}
+
+    raw = target.read_text(encoding="utf-8").strip()
+    if not raw:
+        return {"roots": {}, "default_since": None}
+
+    if raw.startswith("{"):
+        try:
+            obj = json.loads(raw)
+            if isinstance(obj, dict):
+                roots_raw = obj.get("roots")
+                roots = {str(k): str(v) for k, v in roots_raw.items()} if isinstance(roots_raw, dict) else {}
+                default_since = obj.get("default_since")
+                return {
+                    "roots": roots,
+                    "default_since": str(default_since) if isinstance(default_since, str) else None,
+                }
+        except json.JSONDecodeError:
+            print(f"WARN: invalid JSON in {target}; scanning all", file=sys.stderr)
+            return {"roots": {}, "default_since": None}
+
+    if parse_iso_ts(raw) is not None:
+        return {"roots": {}, "default_since": raw}
+
+    print(f"WARN: invalid timestamp in {target}: {raw!r}; scanning all", file=sys.stderr)
+    return {"roots": {}, "default_since": None}
+
+
+def resolve_since_resolver(
+    since_arg: str | None,
+    show_all: bool,
+    state_data: dict[str, Any],
+) -> tuple[Any, str]:
+    """Return (fn(scope_key) -> float | None, mode_label)."""
+    if show_all:
+        return (lambda _scope: None), "all"
+    if since_arg:
+        ts = parse_iso_ts(since_arg)
+        if ts is None:
+            sys.exit(f"Error: invalid --since format (expected YYYY-MM-DD or ISO8601): {since_arg}")
+        return (lambda _scope: ts), f"since:{since_arg}"
+
+    roots: dict[str, str] = state_data.get("roots", {})
+    default_since: str | None = state_data.get("default_since")
+    if not roots and not default_since:
+        return (lambda _scope: None), "first-run(all)"
+
+    def resolver(scope_key: str) -> float | None:
+        raw = roots.get(scope_key, default_since)
+        return parse_iso_ts(raw) if raw else None
+
+    if roots:
+        latest = max(roots.values())
+        return resolver, f"per-root(roots={len(roots)},latest={latest})"
+    return resolver, f"last-audit:{default_since}"
 
 
 def analyze_file(
-    kind: str,
-    path: Path,
+    cand: Candidate,
     since_ts: float | None,
-    extra_signals: dict[Path, list[str]],
     git_helper: GitHelper,
+    include_generated: bool = False,
 ) -> dict[str, Any] | None:
+    path = cand.path
+    kind = cand.kind
     text = path.read_text(encoding="utf-8", errors="replace")
-    if is_generated_file(text):
+    generated = is_generated_file(text)
+    if generated and not include_generated:
         return None
 
     lines = text.splitlines()
     size_bytes = path.stat().st_size
     mtime = path.stat().st_mtime
 
-    repo_slug, commit_ts = ("", None) if kind == "memory" else git_helper.info(path)
-    effective_ts = max(mtime, commit_ts) if commit_ts is not None else mtime
-    changed = True if since_ts is None else (effective_ts > since_ts)
+    repo_root, repo_slug, commit_ts = git_helper.info(path)
+    doc_ts = max(mtime, commit_ts) if commit_ts is not None else mtime
+    doc_changed = True if since_ts is None else (doc_ts > since_ts)
 
-    fm, body = strip_fences_and_frontmatter(text)
-    prose = clean_prose_for_signals(body)
-    signals: list[str] = list(extra_signals.get(path, []))
+    scripts_changed = False
+    effective_ts = doc_ts
+    if kind == "skill" and cand.skill_dir is not None:
+        scripts_ts = latest_subtree_ts(cand.skill_dir / "scripts", git_helper, repo_root)
+        if scripts_ts is not None:
+            effective_ts = max(effective_ts, scripts_ts)
+            if since_ts is not None and scripts_ts > since_ts:
+                scripts_changed = True
 
-    date_hits = DATE_RE.findall(prose)
-    diary_hits = DIARY_PHRASE_RE.findall(prose)
-    if len(date_hits) >= 2 or diary_hits:
-        signals.append(f"date_diary(dates={len(date_hits)},phrases={len(diary_hits)})")
+    changed = doc_changed or scripts_changed
+    change_detail = "CHANGED"
+    if since_ts is not None and scripts_changed and not doc_changed:
+        change_detail = "CHANGED(scripts)"
+    elif since_ts is not None and scripts_changed and doc_changed:
+        change_detail = "CHANGED(doc+scripts)"
 
-    emph_hits = STRONG_EMPHASIS_RE.findall(prose)
-    if emph_hits:
-        uniq = sorted(set(emph_hits))[:3]
-        signals.append(f"strong_emphasis({','.join(uniq)})")
+    signals: list[str] = []
+    if not generated:
+        fm = parse_frontmatter(text)
+        body_no_fences = strip_fences(fm.body)
+        prose = clean_prose_for_signals(body_no_fences)
 
-    is_claude_only = kind in ("memory", "output-style") or path.name == "CLAUDE.md" or path.parent.name == "rules"
-    if not is_claude_only:
-        leak_hits = TOOL_LEAK_RE.findall(prose)
-        if leak_hits:
-            signals.append(f"tool_leak({len(leak_hits)})")
+        date_hits = DATE_RE.findall(prose)
+        diary_hits = DIARY_PHRASE_RE.findall(prose)
+        if len(date_hits) >= 2 or diary_hits:
+            signals.append(f"date_diary(dates={len(date_hits)},phrases={len(diary_hits)})")
 
-    if kind == "skill":
-        desc, multiline = parse_skill_description(fm)
-        if len(desc) > 240 or multiline:
-            signals.append(f"long_description({len(desc)}ch{'/multiline' if multiline else ''})")
+        emph_hits = STRONG_EMPHASIS_RE.findall(prose)
+        if emph_hits:
+            uniq = sorted(set(emph_hits))[:3]
+            signals.append(f"strong_emphasis({','.join(uniq)})")
 
-    if kind in ("rule", "output-style") and (len(lines) > 250 or size_bytes > 12288):
-        signals.append(f"large_always_on({len(lines)}L/{size_bytes}B)")
+        is_claude_only = (
+            kind == "local-rule"
+            or path.name == "CLAUDE.md"
+            or (path.parent.name == "rules" and path.parent.parent.name == ".claude")
+        )
+        if not is_claude_only:
+            leak_count = count_tool_leaks(body_no_fences)
+            if leak_count:
+                signals.append(f"tool_leak({leak_count})")
+
+        if kind == "skill":
+            if not fm.has_frontmatter:
+                signals.append("frontmatter_error(missing_frontmatter)")
+            else:
+                if fm.syntax_errors:
+                    signals.append(f"frontmatter_error({','.join(fm.syntax_errors[:3])})")
+                skill_name = fm.fields.get("name", "").strip()
+                dir_name = path.parent.name
+                if not skill_name or skill_name != dir_name:
+                    signals.append(f"bad_name({skill_name or 'missing'}!={dir_name})")
+                desc = fm.fields.get("description", "").strip()
+                is_multi = "description" in fm.multiline_keys
+                if not desc:
+                    signals.append("missing_description")
+                elif len(desc) > 240:
+                    signals.append(f"long_description({len(desc)}ch{'/multiline' if is_multi else ''})")
+                elif is_multi:
+                    signals.append(f"multiline_description({len(desc)}ch)")
+
+        if kind in ("skill", "command") and cand.origin == "own":
+            slash_hits = SLASH_ARG_RE.findall(fm.body)
+            if slash_hits:
+                uniq_args = sorted(set(slash_hits))[:3]
+                signals.append(f"slash_arg_expansion({','.join(uniq_args)})")
+
+        if kind in ("rule", "output-style") and (len(lines) > 250 or size_bytes > 12288):
+            signals.append(f"large_always_on({len(lines)}L/{size_bytes}B)")
 
     return {
         "kind": kind,
+        "origin": cand.origin,
+        "generated": generated,
         "path": str(path),
         "repo": repo_slug,
         "lines": len(lines),
         "bytes": size_bytes,
         "mtime": dt.datetime.fromtimestamp(effective_ts).strftime("%Y-%m-%dT%H:%M"),
         "changed": changed,
+        "change_label": change_detail if changed else "",
         "signals": signals,
     }
-
-
-def load_since_ts(since_arg: str | None, show_all: bool, state_file: Path) -> tuple[float | None, str]:
-    if show_all:
-        return None, "all"
-    if since_arg:
-        try:
-            d = dt.datetime.fromisoformat(since_arg)
-        except ValueError:
-            sys.exit(f"Error: invalid --since format (expected YYYY-MM-DD or ISO8601): {since_arg}")
-        return d.timestamp(), f"since:{since_arg}"
-    if state_file.is_file():
-        raw = state_file.read_text(encoding="utf-8").strip()
-        if raw:
-            try:
-                return dt.datetime.fromisoformat(raw).timestamp(), f"last-audit:{raw}"
-            except ValueError:
-                print(f"WARN: invalid timestamp in {state_file}: {raw!r}; scanning all", file=sys.stderr)
-    return None, "first-run(all)"
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -420,36 +635,74 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--workspace", default=".", help="Primary workspace directory to scan (default: .)")
     parser.add_argument("--extra-root", action="append", default=[], help="Additional root directory to scan (repeatable)")
     parser.add_argument("--claude-home", default=str(Path.home() / ".claude"), help="Override ~/.claude directory")
+    parser.add_argument("--agents-home", default=str(Path.home() / ".agents"), help="Override ~/.agents directory")
     parser.add_argument("--gemini-home", default=str(Path.home() / ".gemini"), help="Override ~/.gemini directory")
     parser.add_argument("--no-memory", action="store_true", help="Skip ~/.claude/projects/*/memory/")
+    parser.add_argument(
+        "--include-third-party",
+        action="store_true",
+        help="Include non-git third-party skills and vendored skills (skipped by default)",
+    )
+    parser.add_argument(
+        "--include-generated",
+        action="store_true",
+        help="Include files marked GENERATED FILE (useful for full inventory)",
+    )
     parser.add_argument("--since", default=None, help="Only flag changes after YYYY-MM-DD (or ISO8601)")
     parser.add_argument("--all", action="store_true", help="Include unchanged and unflagged files in output")
-    parser.add_argument("--state-file", default=str(DEFAULT_STATE_FILE), help="Path storing last audit timestamp")
-    parser.add_argument("--mark-done", action="store_true", help="Record current timestamp as last audit and exit")
+    parser.add_argument("--state-file", default=str(DEFAULT_STATE_FILE), help="Path storing per-root audit timestamps")
+    parser.add_argument("--mark-done", action="store_true", help="Record current timestamp for scanned roots and exit")
     parser.add_argument("--json", action="store_true", help="Output JSON")
     args = parser.parse_args(argv)
 
     state_file = Path(args.state_file).expanduser()
-    if args.mark_done:
-        state_file.parent.mkdir(parents=True, exist_ok=True)
-        now_s = dt.datetime.now().isoformat(timespec="seconds")
-        state_file.write_text(now_s + "\n", encoding="utf-8")
-        print(f"MARKED_DONE: {now_s} ({state_file})")
-        return 0
+    allow_legacy = args.state_file == str(DEFAULT_STATE_FILE)
 
-    since_ts, mode_label = load_since_ts(args.since, args.all, state_file)
     claude_home = Path(args.claude_home).expanduser()
+    agents_home = Path(args.agents_home).expanduser()
     gemini_home = Path(args.gemini_home).expanduser()
     workspace = Path(args.workspace).expanduser().resolve() if args.workspace else None
-    extra_roots = [Path(r).expanduser().resolve() for r in args.extra_root]
-
-    candidates = collect_candidates(workspace, extra_roots, claude_home, gemini_home)
-    memory_hints = [] if args.no_memory else collect_memory_hints(claude_home)
+    extra_roots = [Path(r).expanduser().resolve() for r in args.extra_root if r]
 
     git_helper = GitHelper()
+    candidates, skipped_tp, covered_scopes = collect_candidates(
+        workspace=workspace,
+        extra_roots=extra_roots,
+        claude_home=claude_home,
+        agents_home=agents_home,
+        gemini_home=gemini_home,
+        git_helper=git_helper,
+        include_third_party=args.include_third_party,
+    )
+
+    state_data = load_state_data(state_file, allow_legacy_fallback=allow_legacy)
+    if args.mark_done:
+        state_file.parent.mkdir(parents=True, exist_ok=True)
+        now_s = dt.datetime.now().isoformat(timespec="milliseconds")
+        roots_map: dict[str, str] = dict(state_data.get("roots", {}))
+        targets = sorted(covered_scopes) if covered_scopes else [GLOBAL_SCOPE_KEY]
+        for sc in targets:
+            roots_map[sc] = now_s
+        payload: dict[str, Any] = {"roots": dict(sorted(roots_map.items()))}
+        if state_data.get("default_since"):
+            payload["default_since"] = state_data["default_since"]
+        state_file.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        print(f"MARKED_DONE: {now_s} scopes={len(targets)} ({state_file})")
+        return 0
+
+    since_for_scope, mode_label = resolve_since_resolver(args.since, args.all, state_data)
+    non_git_roots = [r for r in ([workspace] if workspace else []) + extra_roots if r.is_dir() and not git_helper.repo_root(r)]
+    memory_hints = [] if args.no_memory else collect_memory_hints(claude_home)
+
     results = []
-    for kind, path in candidates:
-        res = analyze_file(kind, path, since_ts, {}, git_helper)
+    for cand in candidates:
+        scope_key = scope_key_for_path(cand.path, git_helper, non_git_roots)
+        res = analyze_file(
+            cand,
+            since_ts=since_for_scope(scope_key),
+            git_helper=git_helper,
+            include_generated=args.include_generated,
+        )
         if res is not None:
             results.append(res)
 
@@ -465,6 +718,7 @@ def main(argv: list[str] | None = None) -> int:
                     "scanned": len(results),
                     "changed": changed_count,
                     "flagged": flagged_count,
+                    "skipped_third_party": len(skipped_tp),
                     "items": shown,
                     "memory_hints": memory_hints,
                 },
@@ -476,7 +730,7 @@ def main(argv: list[str] | None = None) -> int:
 
     print(
         f"SUMMARY: mode={mode_label} scanned={len(results)} changed={changed_count} "
-        f"flagged={flagged_count} memory_hints={len(memory_hints)}"
+        f"flagged={flagged_count} skipped_third_party={len(skipped_tp)} memory_hints={len(memory_hints)}"
     )
     if not shown:
         print("CLEAN: 対象に新規変更・汚染シグナルはありません")
@@ -484,11 +738,16 @@ def main(argv: list[str] | None = None) -> int:
         for r in shown:
             flags = []
             if r["changed"]:
-                flags.append("CHANGED")
+                flags.append(r["change_label"] or "CHANGED")
             flags.extend(r["signals"])
             repo_part = f" repo={r['repo']}" if r["repo"] else ""
             flag_str = " | ".join(flags) if flags else "-"
-            print(f"[{r['kind']}] {r['path']} ({r['lines']}L/{r['bytes']}B{repo_part}) :: {flag_str}")
+            tag = r["kind"]
+            if r["generated"]:
+                tag = f"{tag}:generated"
+            elif r["origin"] != "own":
+                tag = f"{tag}:{r['origin']}"
+            print(f"[{tag}] {r['path']} ({r['lines']}L/{r['bytes']}B{repo_part}) :: {flag_str}")
 
     for hint in memory_hints:
         print(f"MEMORY_HINT: {hint['mem_dir']} :: {' | '.join(hint['signals'])} (run memory-inventory)")

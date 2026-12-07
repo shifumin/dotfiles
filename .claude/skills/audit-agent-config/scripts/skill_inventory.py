@@ -1,134 +1,104 @@
 #!/usr/bin/env python3
-"""Collect skill inventory metrics across skill repositories and Claude Code logs.
+"""Collect skill inventory metrics across skill repositories and local agent logs.
 
 Outputs for each skill:
-  - description character length (and total across all skills)
-  - Claude Code invocation counts from ~/.claude/projects/**/*.jsonl,
-    split into manual (<command-name>) and auto (Skill tool_use)
-  - references from other skills
+  - scope (own vs vendored) and description character length (plus totals)
+  - invocation counts across Claude Code, Codex, and Antigravity (incl. T3 Code),
+    split into manual ($skill / /skill / <command-name>) and auto (Skill tool / .agents/skills SKILL.md read),
+    excluding subagent sidechains and deduplicating manual+auto within the same user turn
+  - references from other skills (Markdown + scripts) and repo configs (AGENTS.md, CLAUDE.md, rules, hooks)
   - last updated date (git log, falling back to mtime)
 
 Usage:
-  python3 -B skill_inventory.py [--root DIR ...] [--claude-projects-dir DIR] [--json]
+  /usr/bin/env python3 -B -I skill_inventory.py
+      [--root DIR ...]
+      [--claude-projects-dir DIR] [--codex-sessions-dir DIR] [--antigravity-dir DIR ...]
+      [--json]
 """
 
 from __future__ import annotations
 
 import argparse
 import datetime as dt
+import glob
 import json
 import re
+import sqlite3
 import subprocess
 import sys
 from pathlib import Path
 from typing import Any
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from _common import VENDORED_SKILLS, is_under, parse_frontmatter  # noqa: E402
+
 COMMAND_NAME_RE = re.compile(r"<command-name>/?([^<\s]+)</command-name>")
-YAML_KEY_RE = re.compile(r"^([A-Za-z0-9_-]+)\s*:\s*(.*)$")
+COMMAND_TAGS_RE = re.compile(r"<command-(?:name|message|args)>.*?</command-(?:name|message|args)>", re.S)
+LEADING_SKILL_RE = re.compile(r"^\s*[\$/]([a-z][a-z0-9-]+)(?=\s|$)")
+INLINE_DOLLAR_SKILL_RE = re.compile(r"(?<!\S)\$([a-z][a-z0-9-]+)(?=\s|$|[、。,.!?)」）])")
+AGENTS_SKILL_READ_RE = re.compile(r"/\.agents/skills/([a-z0-9-]+)/SKILL\.md\b")
+
+HARNESS_PREFIXES = (
+    "<task-notification>",
+    "<bash-stdout>",
+    "<bash-stderr>",
+    "<local-command-stdout>",
+    "<system-reminder>",
+)
+CODEX_NOISE = (
+    "# AGENTS.md instructions",
+    "<environment_context>",
+    "<user_instructions>",
+    "<permissions instructions>",
+    "<turn_aborted>",
+)
+CODEX_WRITE_TOOLS = frozenset({"apply_patch", "write_file", "edit_file"})
+
+AGY_USER_REQ_RE = re.compile(r"<user_request>\s*(.*?)\s*</user_request>", re.S)
+AGY_UPPER_REQ_RE = re.compile(r"<USER_REQUEST>\s*(.*?)\s*</USER_REQUEST>", re.S)
+AGY_STRIP_TAGS_RE = re.compile(
+    r"<(?:t3_code_instructions|runtime_info|ADDITIONAL_METADATA|USER_SETTINGS_CHANGE)>.*?"
+    r"</(?:t3_code_instructions|runtime_info|ADDITIONAL_METADATA|USER_SETTINGS_CHANGE)>",
+    re.S,
+)
+
+TOOLS = ("claude", "codex", "antigravity")
 
 
-def parse_frontmatter(text: str) -> dict[str, str]:
-    """Extract top-level scalar fields from YAML frontmatter without external deps."""
-    lines = text.splitlines()
-    if not lines or lines[0].strip() != "---":
-        return {}
-    end_idx = None
-    for idx in range(1, len(lines)):
-        if lines[idx].strip() == "---":
-            end_idx = idx
-            break
-    if end_idx is None:
-        return {}
+def find_repo_root(path: Path) -> Path:
+    cur = path.resolve()
+    for candidate in (cur, *cur.parents):
+        if (candidate / ".git").exists():
+            return candidate
+    return cur
 
-    result: dict[str, str] = {}
-    i = 1
-    while i < end_idx:
-        line = lines[i]
-        m = YAML_KEY_RE.match(line)
-        if not m:
-            i += 1
-            continue
-        key, raw_val = m.group(1), m.group(2).strip()
-        if raw_val in ("|", ">", "|-", ">-", "|+", ">+"):
-            block_lines: list[str] = []
-            i += 1
-            while i < end_idx and (lines[i].startswith((" ", "\t")) or not lines[i].strip()):
-                block_lines.append(lines[i].strip())
-                i += 1
-            joiner = "\n" if raw_val.startswith("|") else " "
-            result[key] = joiner.join(block_lines).strip()
-            continue
-        if len(raw_val) >= 2 and raw_val[0] == raw_val[-1] and raw_val[0] in ('"', "'"):
-            val = raw_val[1:-1]
-            if raw_val[0] == '"':
-                val = val.replace('\\"', '"').replace("\\\\", "\\")
-            result[key] = val
-        else:
-            result[key] = raw_val
-        i += 1
-    return result
+
+def has_skill_dir(root: Path) -> bool:
+    return any((root / rel).is_dir() for rel in (".claude/skills", ".agents/skills", ".gemini/skills"))
 
 
 def discover_default_roots() -> list[Path]:
-    """Auto-discover dotfiles (from this script) and current workspace if distinct."""
+    """Auto-discover dotfiles (from this script) and current workspace repo root if distinct."""
     roots: list[Path] = []
-    # <repo>/.claude/skills/audit-agent-config/scripts/skill_inventory.py -> parents[4] is <repo>
     script_repo = Path(__file__).resolve().parents[4]
-    if (script_repo / ".claude" / "skills").is_dir():
+    if has_skill_dir(script_repo):
         roots.append(script_repo)
 
-    cwd = Path.cwd().resolve()
-    if (cwd / ".claude" / "skills").is_dir() and cwd not in roots:
-        roots.append(cwd)
+    cwd_root = find_repo_root(Path.cwd())
+    if has_skill_dir(cwd_root) and cwd_root not in roots:
+        roots.append(cwd_root)
 
     return roots
 
 
-def collect_skills(roots: list[Path]) -> list[dict[str, Any]]:
-    """Scan skill directories under each root (skipping symlinks)."""
-    skills: list[dict[str, Any]] = []
-    seen_real_dirs: set[Path] = set()
-
-    for root in roots:
-        repo_name = root.name
-        for rel_parent in (".claude/skills", ".gemini/skills"):
-            parent = root / rel_parent
-            if not parent.is_dir():
-                continue
-            for entry in sorted(parent.iterdir()):
-                if entry.is_symlink() or not entry.is_dir():
-                    continue
-                skill_md = entry / "SKILL.md"
-                if not skill_md.is_file():
-                    continue
-                real_dir = entry.resolve()
-                if real_dir in seen_real_dirs:
-                    continue
-                seen_real_dirs.add(real_dir)
-
-                text = skill_md.read_text(encoding="utf-8", errors="replace")
-                fm = parse_frontmatter(text)
-                name = fm.get("name") or entry.name
-                desc = fm.get("description", "")
-                dmi = fm.get("disable-model-invocation", "").lower() == "true"
-
-                skills.append(
-                    {
-                        "repo": repo_name,
-                        "root": root,
-                        "dir": entry,
-                        "skill_md": skill_md,
-                        "name": name,
-                        "dir_name": entry.name,
-                        "description_len": len(desc),
-                        "disable_model_invocation": dmi,
-                        "manual_count": 0,
-                        "auto_count": 0,
-                        "referenced_by": [],
-                        "last_updated": get_last_updated(root, entry),
-                    }
-                )
-    return skills
+def default_antigravity_roots() -> list[Path]:
+    home = Path.home()
+    candidates = [
+        home / ".gemini" / "antigravity",
+        home / ".gemini" / "antigravity-cli",
+        *(Path(p) for p in sorted(glob.glob(str(home / ".t3/userdata/providers/antigravity/*/antigravity-acp")))),
+    ]
+    return [p for p in candidates if p.is_dir()]
 
 
 def get_last_updated(repo_root: Path, skill_dir: Path) -> str:
@@ -153,23 +123,119 @@ def get_last_updated(repo_root: Path, skill_dir: Path) -> str:
         return "-"
 
 
-def count_invocations(
-    projects_dir: Path, known_names: set[str]
-) -> tuple[dict[str, int], dict[str, int], dict[str, Any]]:
-    """Count manual (<command-name>) and auto (Skill tool_use) invocations in jsonl logs."""
-    manual: dict[str, int] = {name: 0 for name in known_names}
-    auto: dict[str, int] = {name: 0 for name in known_names}
-    meta: dict[str, Any] = {
-        "projects_dir": str(projects_dir),
+def collect_skills(roots: list[Path]) -> list[dict[str, Any]]:
+    """Scan skill directories under each root (deduplicating internal symlinks, skipping external ones)."""
+    skills: list[dict[str, Any]] = []
+    seen_real_dirs: set[Path] = set()
+
+    for root in roots:
+        resolved_root = root.resolve()
+        repo_name = resolved_root.name
+        commands_dir = resolved_root / ".claude" / "commands"
+        for rel_parent in (".claude/skills", ".agents/skills", ".gemini/skills"):
+            parent = resolved_root / rel_parent
+            if not parent.is_dir():
+                continue
+            for entry in sorted(parent.iterdir()):
+                if entry.name.startswith(".") or not entry.is_dir():
+                    continue
+                if entry.name.startswith("source-command-"):
+                    cmd = entry.name.removeprefix("source-command-")
+                    if (commands_dir / f"{cmd}.md").is_file():
+                        continue
+                try:
+                    real_dir = entry.resolve()
+                except OSError:
+                    continue
+                if entry.is_symlink() and not is_under(real_dir, resolved_root):
+                    continue
+                skill_md = real_dir / "SKILL.md"
+                if not skill_md.is_file() or real_dir in seen_real_dirs:
+                    continue
+                seen_real_dirs.add(real_dir)
+
+                text = skill_md.read_text(encoding="utf-8", errors="replace")
+                fm = parse_frontmatter(text)
+                name = fm.fields.get("name", "").strip() or real_dir.name
+                desc = fm.fields.get("description", "").strip()
+                dmi = fm.fields.get("disable-model-invocation", "").strip().lower() == "true"
+                scope = "vendored" if (name in VENDORED_SKILLS or real_dir.name in VENDORED_SKILLS) else "own"
+
+                skills.append(
+                    {
+                        "repo": repo_name,
+                        "root": resolved_root,
+                        "dir": real_dir,
+                        "skill_md": skill_md,
+                        "name": name,
+                        "dir_name": real_dir.name,
+                        "scope": scope,
+                        "description_len": len(desc),
+                        "disable_model_invocation": dmi,
+                        "by_tool": {t: {"manual": 0, "auto": 0} for t in TOOLS},
+                        "manual_count": 0,
+                        "auto_count": 0,
+                        "referenced_by": [],
+                        "last_updated": get_last_updated(resolved_root, real_dir),
+                    }
+                )
+    return skills
+
+
+def extract_manual_skills(text: str, known_names: set[str]) -> set[str]:
+    """Extract manually invoked skill names from a single user message without matching arguments or paths."""
+    found: set[str] = set()
+    for m in COMMAND_NAME_RE.finditer(text):
+        cmd = m.group(1)
+        if cmd in known_names:
+            found.add(cmd)
+
+    stripped = COMMAND_TAGS_RE.sub(" ", text).strip()
+    if not stripped:
+        return found
+
+    lead = LEADING_SKILL_RE.match(stripped)
+    if lead:
+        cmd = lead.group(1)
+        if cmd in known_names:
+            found.add(cmd)
+        return found
+
+    for m in INLINE_DOLLAR_SKILL_RE.finditer(stripped):
+        cmd = m.group(1)
+        if cmd in known_names:
+            found.add(cmd)
+    return found
+
+
+def make_tool_meta(paths_desc: str) -> dict[str, Any]:
+    return {
+        "source": paths_desc,
         "log_files": 0,
         "oldest_date": None,
         "newest_date": None,
     }
+
+
+def finalize_mtimes(meta: dict[str, Any], mtimes: list[float]) -> None:
+    if mtimes:
+        meta["oldest_date"] = dt.date.fromtimestamp(min(mtimes)).isoformat()
+        meta["newest_date"] = dt.date.fromtimestamp(max(mtimes)).isoformat()
+
+
+def count_claude_invocations(
+    projects_dir: Path,
+    known_names: set[str],
+) -> tuple[dict[str, int], dict[str, int], dict[str, Any]]:
+    """Count Claude Code invocations from top-level project jsonl logs (excluding subagent sidechains)."""
+    manual = {name: 0 for name in known_names}
+    auto = {name: 0 for name in known_names}
+    meta = make_tool_meta(str(projects_dir))
     if not projects_dir.is_dir():
         return manual, auto, meta
 
     mtimes: list[float] = []
-    for jsonl_path in projects_dir.rglob("*.jsonl"):
+    for jsonl_path in sorted(projects_dir.glob("*/*.jsonl")):
         if not jsonl_path.is_file():
             continue
         meta["log_files"] += 1
@@ -177,16 +243,19 @@ def count_invocations(
             mtimes.append(jsonl_path.stat().st_mtime)
         except OSError:
             pass
+
+        turn_manual: set[str] = set()
+        turn_auto_seen: set[str] = set()
         try:
             with jsonl_path.open("r", encoding="utf-8", errors="replace") as fh:
                 for line in fh:
-                    if "<command-name>" not in line and '"Skill"' not in line:
+                    if "<command-name>" not in line and '"Skill"' not in line and "$" not in line and '"user"' not in line:
                         continue
                     try:
                         obj = json.loads(line)
                     except json.JSONDecodeError:
                         continue
-                    if not isinstance(obj, dict):
+                    if not isinstance(obj, dict) or obj.get("isSidechain"):
                         continue
                     rec_type = obj.get("type")
                     msg = obj.get("message")
@@ -195,6 +264,8 @@ def count_invocations(
                     content = msg.get("content")
 
                     if rec_type == "user":
+                        if obj.get("isMeta"):
+                            continue
                         texts: list[str] = []
                         if isinstance(content, str):
                             texts.append(content)
@@ -204,11 +275,17 @@ def count_invocations(
                                     t = block.get("text")
                                     if isinstance(t, str):
                                         texts.append(t)
-                        for text in texts:
-                            for m in COMMAND_NAME_RE.finditer(text):
-                                cmd = m.group(1)
-                                if cmd in manual:
-                                    manual[cmd] += 1
+                        user_texts = [t for t in texts if t.strip() and not t.lstrip().startswith(HARNESS_PREFIXES)]
+                        if not user_texts:
+                            continue
+                        turn_manual = set()
+                        turn_auto_seen = set()
+                        turn_hits: set[str] = set()
+                        for t in user_texts:
+                            turn_hits |= extract_manual_skills(t, known_names)
+                        for cmd in turn_hits:
+                            manual[cmd] += 1
+                            turn_manual.add(cmd)
                     elif rec_type == "assistant" and isinstance(content, list):
                         for block in content:
                             if (
@@ -221,66 +298,353 @@ def count_invocations(
                                     skill_name = inp.get("skill")
                                     if isinstance(skill_name, str):
                                         skill_name = skill_name.lstrip("/")
-                                        if skill_name in auto:
+                                        if (
+                                            skill_name in auto
+                                            and skill_name not in turn_manual
+                                            and skill_name not in turn_auto_seen
+                                        ):
                                             auto[skill_name] += 1
+                                            turn_auto_seen.add(skill_name)
         except OSError:
             continue
 
-    if mtimes:
-        meta["oldest_date"] = dt.date.fromtimestamp(min(mtimes)).isoformat()
-        meta["newest_date"] = dt.date.fromtimestamp(max(mtimes)).isoformat()
+    finalize_mtimes(meta, mtimes)
     return manual, auto, meta
 
 
-def collect_cross_references(skills: list[dict[str, Any]]) -> None:
-    """Find mentions of each skill name in other skills' Markdown files."""
-    patterns = {
-        s["name"]: re.compile(
-            rf"(?<![A-Za-z0-9_-]){re.escape(s['name'])}(?![A-Za-z0-9_-])"
-        )
-        for s in skills
-    }
-    texts_by_skill: list[tuple[str, str]] = []
-    for s in skills:
-        parts: list[str] = []
-        for md in sorted(s["dir"].rglob("*.md")):
+def iter_jsonl_lines(path: Path, warned_zstd: list[bool]):
+    """Yield lines from .jsonl or .jsonl.zst without external Python packages."""
+    if path.name.endswith(".zst"):
+        try:
+            proc = subprocess.run(["zstd", "-dc", str(path)], capture_output=True, check=False, timeout=15)
+        except FileNotFoundError:
+            if not warned_zstd[0]:
+                print("WARN: zstd not found; skipping compressed Codex logs (*.zst)", file=sys.stderr)
+                warned_zstd[0] = True
+            return
+        except subprocess.TimeoutExpired:
+            return
+        if proc.returncode != 0:
+            return
+        yield from proc.stdout.decode("utf-8", errors="replace").splitlines()
+    else:
+        try:
+            with path.open("r", encoding="utf-8", errors="replace") as fh:
+                yield from fh
+        except OSError:
+            return
+
+
+def count_codex_invocations(
+    codex_dir: Path,
+    known_names: set[str],
+) -> tuple[dict[str, int], dict[str, int], dict[str, Any]]:
+    """Count Codex invocations from rollout-*.jsonl(.zst) logs, skipping spawned subagents."""
+    manual = {name: 0 for name in known_names}
+    auto = {name: 0 for name in known_names}
+    meta = make_tool_meta(str(codex_dir))
+    if not codex_dir.is_dir():
+        return manual, auto, meta
+
+    mtimes: list[float] = []
+    warned_zstd = [False]
+    for path in sorted(codex_dir.rglob("rollout-*.jsonl*")):
+        if not path.is_file() or not (path.name.endswith(".jsonl") or path.name.endswith(".jsonl.zst")):
+            continue
+
+        is_subagent = False
+        file_manual: dict[str, int] = {}
+        file_auto: dict[str, int] = {}
+        turn_manual: set[str] = set()
+        turn_auto_seen: set[str] = set()
+
+        for line in iter_jsonl_lines(path, warned_zstd):
+            if "session_meta" not in line and "response_item" not in line:
+                continue
             try:
-                parts.append(md.read_text(encoding="utf-8", errors="replace"))
+                rec = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            if not isinstance(rec, dict):
+                continue
+            rtype = rec.get("type")
+            payload = rec.get("payload")
+            if not isinstance(payload, dict):
+                continue
+
+            if rtype == "session_meta":
+                if not isinstance(payload.get("source"), str):
+                    is_subagent = True
+                    break
+                continue
+            if rtype != "response_item":
+                continue
+
+            ptype = payload.get("type")
+            if ptype == "message" and payload.get("role") == "user":
+                raw_content = payload.get("content")
+                if isinstance(raw_content, str):
+                    text = raw_content
+                elif isinstance(raw_content, list):
+                    text = " ".join(c.get("text", "") for c in raw_content if isinstance(c, dict))
+                else:
+                    text = ""
+                if not text.strip() or text.lstrip().startswith(CODEX_NOISE):
+                    continue
+                turn_manual = set()
+                turn_auto_seen = set()
+                for cmd in extract_manual_skills(text, known_names):
+                    file_manual[cmd] = file_manual.get(cmd, 0) + 1
+                    turn_manual.add(cmd)
+            elif ptype in ("function_call", "custom_tool_call"):
+                tname = str(payload.get("name") or "")
+                if tname in CODEX_WRITE_TOOLS:
+                    continue
+                raw_args = payload.get("arguments") or payload.get("input") or ""
+                args_str = raw_args if isinstance(raw_args, str) else json.dumps(raw_args, ensure_ascii=False)
+                if "/.agents/skills/" not in args_str:
+                    continue
+                for m in AGENTS_SKILL_READ_RE.finditer(args_str):
+                    cmd = m.group(1)
+                    if cmd in known_names and cmd not in turn_manual and cmd not in turn_auto_seen:
+                        file_auto[cmd] = file_auto.get(cmd, 0) + 1
+                        turn_auto_seen.add(cmd)
+
+        if is_subagent:
+            continue
+        meta["log_files"] += 1
+        try:
+            mtimes.append(path.stat().st_mtime)
+        except OSError:
+            pass
+        for cmd, cnt in file_manual.items():
+            manual[cmd] += cnt
+        for cmd, cnt in file_auto.items():
+            auto[cmd] += cnt
+
+    finalize_mtimes(meta, mtimes)
+    return manual, auto, meta
+
+
+def load_antigravity_subagents(root_dir: Path) -> set[str]:
+    """Return conversation IDs that are subagents according to conversation_summaries.db."""
+    db_path = root_dir / "conversation_summaries.db"
+    if not db_path.is_file():
+        return set()
+    subagents: set[str] = set()
+    try:
+        con = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
+        try:
+            cur = con.execute(
+                "SELECT conversation_id, parent_conversation_id, nesting_depth FROM conversation_summaries"
+            )
+            for conv_id, parent_id, depth in cur.fetchall():
+                if bool(parent_id) or (isinstance(depth, int) and depth > 0):
+                    subagents.add(str(conv_id))
+        finally:
+            con.close()
+    except sqlite3.Error:
+        return set()
+    return subagents
+
+
+def clean_antigravity_user_text(raw: str) -> str:
+    m = AGY_USER_REQ_RE.search(raw)
+    if m:
+        inner = m.group(1).strip()
+        if "Context handoff (" in inner and "\nUser message:\n" in inner:
+            inner = inner.rsplit("\nUser message:\n", 1)[1].strip()
+        return inner
+    m_up = AGY_UPPER_REQ_RE.search(raw)
+    body = m_up.group(1) if m_up else raw
+    return AGY_STRIP_TAGS_RE.sub("", body).strip()
+
+
+def count_antigravity_invocations(
+    agy_roots: list[Path],
+    known_names: set[str],
+) -> tuple[dict[str, int], dict[str, int], dict[str, Any]]:
+    """Count Antigravity (incl. T3 Code) invocations, skipping subagent conversations."""
+    manual = {name: 0 for name in known_names}
+    auto = {name: 0 for name in known_names}
+    meta = make_tool_meta(", ".join(str(r) for r in agy_roots) if agy_roots else "-")
+    if not agy_roots:
+        return manual, auto, meta
+
+    mtimes: list[float] = []
+    seen_convs: set[str] = set()
+    for root in agy_roots:
+        if not root.is_dir():
+            continue
+        subagent_ids = load_antigravity_subagents(root)
+        brain_dir = root / "brain"
+        if not brain_dir.is_dir():
+            continue
+        for transcript in sorted(brain_dir.glob("*/.system_generated/logs/transcript.jsonl")):
+            if not transcript.is_file():
+                continue
+            conv_id = transcript.parents[2].name
+            if conv_id in subagent_ids or conv_id in seen_convs:
+                continue
+            seen_convs.add(conv_id)
+            meta["log_files"] += 1
+            try:
+                mtimes.append(transcript.stat().st_mtime)
+            except OSError:
+                pass
+
+            turn_manual: set[str] = set()
+            turn_auto_seen: set[str] = set()
+            try:
+                with transcript.open("r", encoding="utf-8", errors="replace") as fh:
+                    for line in fh:
+                        if "USER_INPUT" not in line and "PLANNER_RESPONSE" not in line:
+                            continue
+                        try:
+                            rec = json.loads(line)
+                        except json.JSONDecodeError:
+                            continue
+                        if not isinstance(rec, dict):
+                            continue
+                        rtype = rec.get("type")
+
+                        if rtype == "USER_INPUT":
+                            if rec.get("source") not in (None, "", "USER_EXPLICIT"):
+                                continue
+                            text = clean_antigravity_user_text(str(rec.get("content") or ""))
+                            if not text:
+                                continue
+                            turn_manual = set()
+                            turn_auto_seen = set()
+                            for cmd in extract_manual_skills(text, known_names):
+                                manual[cmd] += 1
+                                turn_manual.add(cmd)
+                        elif rtype == "PLANNER_RESPONSE":
+                            tool_calls = rec.get("tool_calls")
+                            if not isinstance(tool_calls, list):
+                                continue
+                            for tc in tool_calls:
+                                if not isinstance(tc, dict) or tc.get("name") not in ("read_file", "view_file"):
+                                    continue
+                                path_str = str((tc.get("args") or {}).get("Path") or "").strip('"')
+                                m = AGENTS_SKILL_READ_RE.search(path_str)
+                                if not m:
+                                    continue
+                                cmd = m.group(1)
+                                if cmd in known_names and cmd not in turn_manual and cmd not in turn_auto_seen:
+                                    auto[cmd] += 1
+                                    turn_auto_seen.add(cmd)
             except OSError:
                 continue
-        texts_by_skill.append((s["name"], "\n".join(parts)))
+
+    finalize_mtimes(meta, mtimes)
+    return manual, auto, meta
+
+
+def read_skill_texts(skill_dir: Path) -> str:
+    parts: list[str] = []
+    for p in sorted(skill_dir.rglob("*.md")):
+        if not p.is_file() or p.name.startswith(".") or "tests" in p.parts:
+            continue
+        try:
+            parts.append(p.read_text(encoding="utf-8", errors="replace"))
+        except OSError:
+            continue
+    return "\n".join(parts)
+
+
+def collect_repo_config_sources(roots: list[Path]) -> list[tuple[str, str]]:
+    """Collect (label, text) from repo-level instruction, rule, command, and hook files."""
+    sources: list[tuple[str, str]] = []
+    multi = len(roots) > 1
+    for root in roots:
+        resolved = root.resolve()
+        prefix = f"{resolved.name}:" if multi else ""
+        for doc_name in ("AGENTS.md", "CLAUDE.md", "GEMINI.md"):
+            p = resolved / doc_name
+            if p.is_file():
+                try:
+                    sources.append((f"{prefix}{doc_name}", p.read_text(encoding="utf-8", errors="replace")))
+                except OSError:
+                    pass
+        for sub, label_dir in (
+            (".claude/rules", "rules"),
+            (".claude/agent_docs", "agent_docs"),
+            (".claude/commands", "commands"),
+            (".claude/hooks", "hooks"),
+        ):
+            d = resolved / sub
+            if not d.is_dir():
+                continue
+            for p in sorted(d.iterdir()):
+                if not p.is_file() or p.name.startswith("."):
+                    continue
+                if label_dir != "hooks" and p.suffix != ".md":
+                    continue
+                try:
+                    sources.append((f"{prefix}{label_dir}/{p.name}", p.read_text(encoding="utf-8", errors="replace")))
+                except OSError:
+                    continue
+    return sources
+
+
+def collect_cross_references(skills: list[dict[str, Any]], roots: list[Path]) -> None:
+    """Find mentions of each skill name in other skills' Markdown files and repo config/hook files."""
+    patterns = {
+        s["name"]: re.compile(rf"(?<!git )(?<![A-Za-z0-9_.-]){re.escape(s['name'])}(?![A-Za-z0-9_.-])")
+        for s in skills
+    }
+    texts_by_skill = [(s["name"], read_skill_texts(s["dir"])) for s in skills]
+    config_sources = collect_repo_config_sources(roots)
 
     for target in skills:
         tname = target["name"]
         pat = patterns[tname]
         refs: list[str] = []
         for src_name, content in texts_by_skill:
-            if src_name == tname:
-                continue
-            if pat.search(content):
+            if src_name != tname and pat.search(content):
                 refs.append(src_name)
+        for cfg_label, content in config_sources:
+            if pat.search(content):
+                refs.append(cfg_label)
         target["referenced_by"] = sorted(set(refs))
 
 
-def format_markdown(skills: list[dict[str, Any]], meta: dict[str, Any]) -> str:
+def fmt_ma(pair: dict[str, int]) -> str:
+    m, a = pair["manual"], pair["auto"]
+    return "-" if (m == 0 and a == 0) else f"{m}/{a}"
+
+
+def fmt_log_summary(tool: str, meta: dict[str, Any]) -> str:
+    span = f"{meta['oldest_date'] or '-'}..{meta['newest_date'] or '-'}"
+    return f"{tool}={meta['log_files']} ({span})"
+
+
+def format_markdown(skills: list[dict[str, Any]], logs_meta: dict[str, dict[str, Any]]) -> str:
+    own_skills = [s for s in skills if s["scope"] == "own"]
+    vendored_count = len(skills) - len(own_skills)
     total_desc = sum(s["description_len"] for s in skills)
+    own_desc = sum(s["description_len"] for s in own_skills)
+    log_parts = ", ".join(fmt_log_summary(t, logs_meta[t]) for t in TOOLS)
+
     lines = [
-        f"Skills: {len(skills)} | Total description chars: {total_desc}",
         (
-            f"Logs: {meta['log_files']} files "
-            f"({meta['oldest_date'] or '-'} .. {meta['newest_date'] or '-'}) "
-            f"from {meta['projects_dir']}"
+            f"Skills: {len(skills)} (own: {len(own_skills)}, vendored: {vendored_count}) | "
+            f"Total description chars: {total_desc} (own: {own_desc})"
         ),
+        f"Logs (M/A = Manual/Auto): {log_parts}",
         "",
-        "| Repo | Skill | Desc | Manual | Auto | Total | DMI | Referenced By | Last Updated |",
-        "|---|---|---:|---:|---:|---:|---|---|---|",
+        "| Repo | Skill | Scope | Desc | Claude | Codex | AGY | Manual | Auto | Total | DMI | Referenced By | Last Updated |",
+        "|---|---|---|---:|---:|---:|---:|---:|---:|---:|---|---|---|",
     ]
     for s in sorted(skills, key=lambda x: (x["repo"], x["name"])):
         total = s["manual_count"] + s["auto_count"]
         dmi = "yes" if s["disable_model_invocation"] else ""
         refs = ", ".join(s["referenced_by"]) if s["referenced_by"] else "-"
+        bt = s["by_tool"]
         lines.append(
-            f"| {s['repo']} | {s['name']} | {s['description_len']} | "
+            f"| {s['repo']} | {s['name']} | {s['scope']} | {s['description_len']} | "
+            f"{fmt_ma(bt['claude'])} | {fmt_ma(bt['codex'])} | {fmt_ma(bt['antigravity'])} | "
             f"{s['manual_count']} | {s['auto_count']} | {total} | "
             f"{dmi} | {refs} | {s['last_updated']} |"
         )
@@ -288,17 +652,28 @@ def format_markdown(skills: list[dict[str, Any]], meta: dict[str, Any]) -> str:
 
 
 def parse_args(argv: list[str]) -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description="Inventory skills and usage counts.")
+    parser = argparse.ArgumentParser(description="Inventory skills and usage counts across local coding agents.")
     parser.add_argument(
         "--root",
         action="append",
         dest="roots",
-        help="Repository root containing .claude/skills (repeatable; defaults to script repo + cwd)",
+        help="Repository root containing .{claude,agents,gemini}/skills (repeatable; defaults to script repo + cwd)",
     )
     parser.add_argument(
         "--claude-projects-dir",
         default=str(Path.home() / ".claude" / "projects"),
         help="Directory holding Claude Code *.jsonl session logs",
+    )
+    parser.add_argument(
+        "--codex-sessions-dir",
+        default=str(Path.home() / ".codex" / "sessions"),
+        help="Directory holding Codex rollout-*.jsonl(.zst) session logs",
+    )
+    parser.add_argument(
+        "--antigravity-dir",
+        action="append",
+        default=None,
+        help="Antigravity root dir(s) containing brain/ (repeatable; pass empty string to disable)",
     )
     parser.add_argument("--json", action="store_true", help="Output JSON")
     return parser.parse_args(argv)
@@ -311,25 +686,49 @@ def main(argv: list[str] | None = None) -> int:
         print("error: no skill repository roots found", file=sys.stderr)
         return 1
 
+    if args.antigravity_dir is None:
+        agy_roots = default_antigravity_roots()
+    else:
+        agy_roots = [Path(r).expanduser() for r in args.antigravity_dir if r]
+
     skills = collect_skills(roots)
     known_names = {s["name"] for s in skills}
-    manual, auto, meta = count_invocations(Path(args.claude_projects_dir).expanduser(), known_names)
+
+    c_man, c_auto, c_meta = count_claude_invocations(Path(args.claude_projects_dir).expanduser(), known_names)
+    x_man, x_auto, x_meta = count_codex_invocations(Path(args.codex_sessions_dir).expanduser(), known_names)
+    a_man, a_auto, a_meta = count_antigravity_invocations(agy_roots, known_names)
+    logs_meta = {"claude": c_meta, "codex": x_meta, "antigravity": a_meta}
+
     for s in skills:
-        s["manual_count"] = manual.get(s["name"], 0)
-        s["auto_count"] = auto.get(s["name"], 0)
-    collect_cross_references(skills)
+        name = s["name"]
+        bt = {
+            "claude": {"manual": c_man.get(name, 0), "auto": c_auto.get(name, 0)},
+            "codex": {"manual": x_man.get(name, 0), "auto": x_auto.get(name, 0)},
+            "antigravity": {"manual": a_man.get(name, 0), "auto": a_auto.get(name, 0)},
+        }
+        s["by_tool"] = bt
+        s["manual_count"] = sum(bt[t]["manual"] for t in TOOLS)
+        s["auto_count"] = sum(bt[t]["auto"] for t in TOOLS)
+
+    collect_cross_references(skills, roots)
 
     if args.json:
+        own_skills = [s for s in skills if s["scope"] == "own"]
         payload = {
             "total_skills": len(skills),
+            "own_skills": len(own_skills),
+            "vendored_skills": len(skills) - len(own_skills),
             "total_description_chars": sum(s["description_len"] for s in skills),
-            "logs": meta,
+            "own_description_chars": sum(s["description_len"] for s in own_skills),
+            "logs": logs_meta,
             "skills": [
                 {
                     "repo": s["repo"],
                     "name": s["name"],
+                    "scope": s["scope"],
                     "description_len": s["description_len"],
                     "disable_model_invocation": s["disable_model_invocation"],
+                    "by_tool": s["by_tool"],
                     "manual_count": s["manual_count"],
                     "auto_count": s["auto_count"],
                     "total_count": s["manual_count"] + s["auto_count"],
@@ -341,7 +740,7 @@ def main(argv: list[str] | None = None) -> int:
         }
         print(json.dumps(payload, ensure_ascii=False, indent=2))
     else:
-        print(format_markdown(skills, meta))
+        print(format_markdown(skills, logs_meta))
     return 0
 
 
