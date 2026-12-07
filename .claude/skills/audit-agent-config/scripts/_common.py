@@ -196,7 +196,7 @@ def parse_frontmatter(text: str) -> ParsedFrontmatter:
         if raw_val[0] in ('"', "'"):
             buf = raw_val
             i += 1
-            while not _quote_is_closed(buf) and i < len(fm_lines) and fm_lines[i].startswith((" ", "\t")):
+            while not _quote_is_closed(buf) and i < len(fm_lines):
                 multiline_keys.add(key)
                 buf += " " + fm_lines[i].strip()
                 i += 1
@@ -252,6 +252,7 @@ def classify_skill_origin(
     claude_home: Path | None = None,
     agents_home: Path | None = None,
     lock_names: set[str] | None = None,
+    extra_homes: tuple[Path | None, ...] = (),
 ) -> str:
     """Classify a skill directory into 'own', 'vendored', or 'third-party'."""
     try:
@@ -263,7 +264,7 @@ def classify_skill_origin(
         return "vendored"
 
     global_skill_roots: list[Path] = []
-    for home_cfg in (claude_home, agents_home):
+    for home_cfg in (claude_home, agents_home, *extra_homes):
         if home_cfg is not None:
             sd = home_cfg / "skills"
             if sd.is_dir():

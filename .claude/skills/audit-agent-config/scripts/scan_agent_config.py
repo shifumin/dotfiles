@@ -9,7 +9,7 @@ Usage:
       [--state-file PATH] [--mark-done] [--json]
 
 Scans:
-  - Global ~/.claude/ and ~/.agents/ (plus ~/.gemini/ if present): instructions, rules, output-styles, skills
+  - Global ~/.claude/, ~/.agents/, ~/.codex/, and ~/.gemini/ (if present): instructions, rules, output-styles, skills
   - Workspace (and repo roots under --extra-root): AGENTS.md, CLAUDE.md, GEMINI.md, CLAUDE.local.md
     across repo hierarchy, plus .{claude,agents,gemini}/{rules,agent_docs,skills,commands,output-styles}
   - Skill subdirectories: references/*.md (prose + change tracking) and scripts/* (change tracking)
@@ -55,7 +55,7 @@ DIARY_PHRASE_RE = re.compile(
 STRONG_EMPHASIS_RE = re.compile(
     r"(激しく|突破不能|全滅|一発で|時間を溶かす|厳禁|絶対禁止|圧倒的|絶対(?!パス|URL|日付|時刻|値|上限|下限|参照|座標|評価))"
 )
-CLAUDE_TOOL_LEAK_RE = re.compile(r"\b(AskUserQuestion|WebFetch)\b|(Read|Edit|Write) ?ツール")
+CLAUDE_TOOL_LEAK_RE = re.compile(r"\b(?:AskUserQuestion|WebFetch|TodoWrite)\b|(?<![A-Za-z0-9_-])(?:Read|Edit|Write)`? ?ツール")
 SCRATCHPAD_LEAK_RE = re.compile(r"\bscratchpad\b|スクラッチパッド", re.I)
 SLASH_ARG_RE = re.compile(r"\$[0-9](?![0-9])")
 MEMORY_LINK_RE = re.compile(r"\]\(([^)#]+\.md)\)")
@@ -88,10 +88,11 @@ def count_tool_leaks(raw_body_no_fences: str) -> int:
     """Count tool-specific terms leaked into multi-agent files, allowing lines explicitly scoped to Claude Code."""
     hits = 0
     for raw_line in raw_body_no_fences.splitlines():
-        cleaned = QUOTED_SPAN_RE.sub("", INLINE_CODE_RE.sub("", raw_line))
+        if "Claude Code" in raw_line:
+            continue
+        cleaned = QUOTED_SPAN_RE.sub("", raw_line)
         hits += len(SCRATCHPAD_LEAK_RE.findall(cleaned))
-        if "Claude Code" not in raw_line:
-            hits += len(CLAUDE_TOOL_LEAK_RE.findall(cleaned))
+        hits += len(CLAUDE_TOOL_LEAK_RE.findall(cleaned))
     return hits
 
 
@@ -199,15 +200,45 @@ class GitHelper:
         return []
 
 
+    def list_non_ignored_files(self, repo_root: str, directory: Path) -> list[Path] | None:
+        try:
+            proc = subprocess.run(
+                ["git", "-C", repo_root, "ls-files", "-co", "--exclude-standard", "--", str(directory)],
+                capture_output=True,
+                text=True,
+                timeout=5,
+                check=False,
+            )
+            if proc.returncode == 0:
+                base = Path(repo_root)
+                return [base / rel for rel in proc.stdout.splitlines() if rel.strip()]
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+        return None
+
+
+IGNORED_WALK_DIRS = frozenset({"__pycache__", "node_modules", "vendor"})
+
+
 def latest_subtree_ts(directory: Path, git_helper: GitHelper, repo_root: str | None) -> float | None:
-    """Return max(file mtimes, latest git commit) across non-cache files under directory."""
+    """Return max(file mtimes, latest git commit) across non-ignored, non-cache files under directory."""
     if not directory.is_dir():
         return None
     ts_candidates: list[float] = []
-    for p in directory.rglob("*"):
-        if not p.is_file():
-            continue
-        if "__pycache__" in p.parts or p.suffix in (".pyc", ".pyo") or p.name.startswith("."):
+
+    files: list[Path] | None = git_helper.list_non_ignored_files(repo_root, directory) if repo_root else None
+    if files is None:
+        files = []
+        for p in directory.rglob("*"):
+            if not p.is_file():
+                continue
+            rel_parts = p.relative_to(directory).parts
+            if any(pt.startswith(".") or pt in IGNORED_WALK_DIRS for pt in rel_parts):
+                continue
+            files.append(p)
+
+    for p in files:
+        if not p.is_file() or "__pycache__" in p.parts or p.suffix in (".pyc", ".pyo") or p.name.startswith("."):
             continue
         try:
             ts_candidates.append(p.stat().st_mtime)
@@ -311,6 +342,7 @@ def collect_candidates(
     gemini_home: Path,
     git_helper: GitHelper,
     include_third_party: bool = False,
+    codex_home: Path | None = None,
 ) -> tuple[list[Candidate], set[Path], set[str]]:
     """Return (candidates, skipped_third_party_dirs, covered_scope_keys)."""
     found: list[Candidate] = []
@@ -346,7 +378,7 @@ def collect_candidates(
             real_dir = d.resolve()
         except OSError:
             return
-        origin = classify_skill_origin(d, claude_home, agents_home, lock_names)
+        origin = classify_skill_origin(d, claude_home, agents_home, lock_names, extra_homes=(gemini_home, codex_home))
         if origin in ("vendored", "third-party") and not include_third_party:
             skipped_third_party.add(real_dir)
             return
@@ -396,19 +428,22 @@ def collect_candidates(
                 for d in sorted(skills_dir.iterdir()):
                     add_skill_dir(d, commands_dir=commands_dir)
 
-    # 1. Global ~/.claude, ~/.agents, and ~/.gemini
+    # 1. Global ~/.claude, ~/.agents, ~/.codex, and ~/.gemini
     global_repos: list[Path] = []
-    for home_cfg in (claude_home, agents_home, gemini_home):
+    home_configs = [claude_home, agents_home, gemini_home]
+    if codex_home is not None:
+        home_configs.append(codex_home)
+    for home_cfg in home_configs:
         if not home_cfg.is_dir():
             continue
         covered_scopes.add(GLOBAL_SCOPE_KEY)
         if home_cfg != agents_home:
-            for doc_name in ("CLAUDE.md", "GEMINI.md"):
+            for doc_name in ("AGENTS.md", "CLAUDE.md", "GEMINI.md"):
                 doc_p = home_cfg / doc_name
                 add_file("rule", doc_p)
                 if doc_p.is_symlink() and doc_p.is_file():
                     target_root = git_helper.repo_root(doc_p.resolve().parent)
-                    if target_root:
+                    if target_root and Path(target_root) not in global_repos:
                         global_repos.append(Path(target_root))
             for sub, kind in (("rules", "rule"), ("output-styles", "output-style")):
                 sub_dir = home_cfg / sub
@@ -636,6 +671,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--extra-root", action="append", default=[], help="Additional root directory to scan (repeatable)")
     parser.add_argument("--claude-home", default=str(Path.home() / ".claude"), help="Override ~/.claude directory")
     parser.add_argument("--agents-home", default=str(Path.home() / ".agents"), help="Override ~/.agents directory")
+    parser.add_argument("--codex-home", default=str(Path.home() / ".codex"), help="Override ~/.codex directory")
     parser.add_argument("--gemini-home", default=str(Path.home() / ".gemini"), help="Override ~/.gemini directory")
     parser.add_argument("--no-memory", action="store_true", help="Skip ~/.claude/projects/*/memory/")
     parser.add_argument(
@@ -660,6 +696,7 @@ def main(argv: list[str] | None = None) -> int:
 
     claude_home = Path(args.claude_home).expanduser()
     agents_home = Path(args.agents_home).expanduser()
+    codex_home = Path(args.codex_home).expanduser()
     gemini_home = Path(args.gemini_home).expanduser()
     workspace = Path(args.workspace).expanduser().resolve() if args.workspace else None
     extra_roots = [Path(r).expanduser().resolve() for r in args.extra_root if r]
@@ -673,6 +710,7 @@ def main(argv: list[str] | None = None) -> int:
         gemini_home=gemini_home,
         git_helper=git_helper,
         include_third_party=args.include_third_party,
+        codex_home=codex_home,
     )
 
     state_data = load_state_data(state_file, allow_legacy_fallback=allow_legacy)
