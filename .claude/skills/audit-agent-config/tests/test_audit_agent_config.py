@@ -60,9 +60,10 @@ class TestScanAgentConfig(unittest.TestCase):
         self.base = Path(tmp.name).resolve()
         self.claude_home = self.base / "claude_home"
         self.agents_home = self.base / "agents_home"
+        self.codex_home = self.base / "codex_home"
         self.gemini_home = self.base / "gemini_home"
         self.state_file = self.base / "cache" / "state.json"
-        for d in (self.claude_home, self.agents_home, self.gemini_home):
+        for d in (self.claude_home, self.agents_home, self.codex_home, self.gemini_home):
             d.mkdir(parents=True, exist_ok=True)
 
     def _base_flags(self) -> list[str]:
@@ -71,6 +72,8 @@ class TestScanAgentConfig(unittest.TestCase):
             str(self.claude_home),
             "--agents-home",
             str(self.agents_home),
+            "--codex-home",
+            str(self.codex_home),
             "--gemini-home",
             str(self.gemini_home),
             "--state-file",
@@ -82,12 +85,14 @@ class TestScanAgentConfig(unittest.TestCase):
         ws = self.base / "ws"
         ws.mkdir()
 
-        # Shared AGENTS.md vs Claude-only CLAUDE.local.md and .claude/rules/*.md
-        (ws / "AGENTS.md").write_text("# Shared\nUse AskUserQuestion here.\n", encoding="utf-8")
+        # Shared AGENTS.md (including backticked tool names) vs Claude-only CLAUDE.local.md and .claude/rules/*.md
+        (ws / "AGENTS.md").write_text("# Shared\nUse `AskUserQuestion` and `Read` ツール and `scratchpad` here.\n", encoding="utf-8")
         (ws / "CLAUDE.local.md").write_text("# Local\nUse AskUserQuestion here.\n", encoding="utf-8")
         rules_dir = ws / ".claude" / "rules"
         rules_dir.mkdir(parents=True)
         (rules_dir / "only-claude.md").write_text("Use WebFetch and Edit ツール.\n", encoding="utf-8")
+        # Global ~/.codex/AGENTS.md direct file is also scanned
+        (self.codex_home / "AGENTS.md").write_text("# Codex Global\nUse `WebFetch` here.\n", encoding="utf-8")
 
         # Output style is shared across Codex/Antigravity -> tool_leak MUST fire
         os_dir = ws / ".claude" / "output-styles"
@@ -109,19 +114,34 @@ class TestScanAgentConfig(unittest.TestCase):
             "  Single folded line.\n"
             "note: foo: bar\n"
             "---\n\n"
-            "Claude Code では Edit ツールを使う。\n"
+            "Claude Code では `Edit` ツールや `scratchpad` を使う。\n"
             "```bash\n"
             "echo $1 $(1) $10\n"
             "```\n",
             encoding="utf-8",
         )
 
+        # Column-0 multiline quoted description must be flagged as multiline_description, not unclosed_quote
+        col0_skill = ws / ".claude" / "skills" / "col0-skill" / "SKILL.md"
+        col0_skill.parent.mkdir(parents=True)
+        col0_skill.write_text(
+            "---\n"
+            "name: col0-skill\n"
+            'description: "First line\n'
+            'second line"\n'
+            "---\n\n"
+            "Body.\n",
+            encoding="utf-8",
+        )
+
         code, out, err = run_scan("--workspace", str(ws), "--since", "2099-01-01", "--json", *self._base_flags())
         self.assertEqual(code, 0, err)
         data = json.loads(out)
+        by_path = {Path(item["path"]): item for item in data["items"]}
         by_name = {Path(item["path"]).name: item for item in data["items"]}
 
-        self.assertIn("tool_leak(1)", by_name["AGENTS.md"]["signals"])
+        self.assertIn("tool_leak(3)", by_path[(ws / "AGENTS.md").resolve()]["signals"])
+        self.assertIn("tool_leak(1)", by_path[(self.codex_home / "AGENTS.md").resolve()]["signals"])
         self.assertNotIn("CLAUDE.local.md", by_name)
         self.assertNotIn("only-claude.md", by_name)
         self.assertNotIn("ref.md", by_name)
@@ -130,13 +150,17 @@ class TestScanAgentConfig(unittest.TestCase):
         self.assertIn("tool_leak(1)", persona_sigs)
         self.assertIn("strong_emphasis(絶対)", persona_sigs)
 
-        skill_sigs = by_name["SKILL.md"]["signals"]
+        skill_sigs = by_path[bad_skill.resolve()]["signals"]
         self.assertTrue(any(s.startswith("frontmatter_error(unquoted_colon") for s in skill_sigs), skill_sigs)
         self.assertIn("bad_name(wrong-name!=my-skill)", skill_sigs)
         self.assertIn("multiline_description(19ch)", skill_sigs)
         self.assertIn("slash_arg_expansion($1)", skill_sigs)
-        # Explicit "Claude Code では Edit ツール" must not trigger tool_leak
+        # Explicit "Claude Code では `Edit` ツールや `scratchpad`" must not trigger tool_leak
         self.assertFalse(any(s.startswith("tool_leak") for s in skill_sigs), skill_sigs)
+
+        col0_sigs = by_path[col0_skill.resolve()]["signals"]
+        self.assertIn("multiline_description(22ch)", col0_sigs)
+        self.assertFalse(any(s.startswith("frontmatter_error") for s in col0_sigs), col0_sigs)
 
     def test_skips_third_party_vendored_and_generated_by_default(self) -> None:
         ws = self.base / "ws"
@@ -203,6 +227,16 @@ class TestScanAgentConfig(unittest.TestCase):
         self.assertIn(str(skill_b), out_b)
         self.assertIn("CHANGED", out_b)
 
+        # Gitignored runtime files under scripts/ MUST NOT trigger CHANGED(scripts)
+        (skill_a.parent / ".gitignore").write_text("scripts/shots/\n", encoding="utf-8")
+        ignored_shot = skill_a.parent / "scripts" / "shots" / "cap.png"
+        ignored_shot.parent.mkdir()
+        future_ignored = time.time() + 60
+        ignored_shot.write_bytes(b"\x89PNG\r\n\x1a\n\x00\x00")
+        os.utime(ignored_shot, (future_ignored, future_ignored))
+        _, out_ignored, _ = run_scan("--workspace", str(repo_a), *self._base_flags())
+        self.assertIn("CLEAN:", out_ignored)
+
         # Modify ONLY scripts/run.py and references/guide.md in repo_a (touch with future mtime)
         future = time.time() + 120
         script_a.write_text("print('v2')\n", encoding="utf-8")
@@ -230,6 +264,8 @@ class TestScanAgentConfig(unittest.TestCase):
             str(self.claude_home),
             "--agents-home",
             str(self.agents_home),
+            "--codex-home",
+            str(self.codex_home),
             "--gemini-home",
             str(self.gemini_home),
             "--state-file",
@@ -253,17 +289,31 @@ class TestSkillInventory(unittest.TestCase):
         self.base = Path(tmp.name).resolve()
         self.repo = self.base / "repo"
         self.repo.mkdir()
-        alpha_md = write_skill(self.repo, "alpha", desc="Alpha skill", body="Calls push when asked.\n")
+        alpha_md = write_skill(
+            self.repo,
+            "alpha",
+            desc="Alpha skill",
+            body="Calls /push when asked; inspects https://github.com/org/repo/pull/12 and commit・push flow.\n",
+        )
         alpha_refs = alpha_md.parent / "references"
         alpha_refs.mkdir()
         (alpha_refs / "detail.md").write_text("## Detail\nLine 1\nLine 2\n", encoding="utf-8")
         (alpha_refs / ".hidden.md").write_text("ignored\n", encoding="utf-8")
+        write_skill(self.repo, "beta-helper", desc="Helper skill")
+        alpha_scripts = alpha_md.parent / "scripts"
+        alpha_scripts.mkdir()
+        (alpha_scripts / "invoke.py").write_text(
+            "# comment mentioning $herdr is ignored\nTARGET = 'beta-helper'\n",
+            encoding="utf-8",
+        )
+        write_skill(self.repo, "pull", desc="Pull changes")
         write_skill(self.repo, "push", desc="Push changes")
-        write_skill(self.repo, "herdr", desc="Vendored herdr skill")
-        (self.repo / "AGENTS.md").write_text("Run git push normally, or invoke alpha shortcut.\n", encoding="utf-8")
+        # Vendored skill prose ("pull request", "push access") must NEVER count as referencing own skills
+        write_skill(self.repo, "herdr", desc="Vendored herdr skill", body="Open a pull request with push access.\n")
+        (self.repo / "AGENTS.md").write_text("Run git push normally, After a pull check status, or invoke alpha shortcut.\n", encoding="utf-8")
         hooks_dir = self.repo / ".claude" / "hooks"
         hooks_dir.mkdir(parents=True)
-        (hooks_dir / "remind.sh").write_text("#!/bin/sh\necho 'use herdr'\n", encoding="utf-8")
+        (hooks_dir / "remind.sh").write_text("#!/bin/sh\necho 'use herdr or Run the pull skill'\n", encoding="utf-8")
 
     def test_counts_claude_codex_antigravity_deduplicates_turns_and_skips_subagents(self) -> None:
         # 1. Claude logs (top-level + subagent directory that must be ignored)
@@ -440,7 +490,7 @@ class TestSkillInventory(unittest.TestCase):
         )
         self.assertEqual(code, 0, err)
         payload = json.loads(out)
-        self.assertEqual(payload["own_skills"], 2)
+        self.assertEqual(payload["own_skills"], 4)
         self.assertEqual(payload["vendored_skills"], 1)
         self.assertEqual(payload["logs"]["claude"]["log_files"], 1)
         self.assertEqual(payload["logs"]["codex"]["log_files"], 1)
@@ -457,7 +507,7 @@ class TestSkillInventory(unittest.TestCase):
         self.assertEqual(by_skill["alpha"]["total_count"], 3)
         self.assertEqual(by_skill["alpha"]["referenced_by"], ["AGENTS.md"])
 
-        # push: claude 0/1, codex 1/0, agy 0/1 -> manual=1, auto=2; "git push" in AGENTS.md NOT counted as reference!
+        # push: claude 0/1, codex 1/0, agy 0/1 -> manual=1, auto=2; "git push", "commit・push", and vendored "push access" NOT counted!
         self.assertEqual(by_skill["push"]["lines"], 7)
         self.assertEqual(by_skill["push"]["ref_lines"], 0)
         self.assertEqual(by_skill["push"]["by_tool"]["claude"], {"manual": 0, "auto": 1})
@@ -466,7 +516,13 @@ class TestSkillInventory(unittest.TestCase):
         self.assertEqual(by_skill["push"]["total_count"], 3)
         self.assertEqual(by_skill["push"]["referenced_by"], ["alpha"])
 
-        # herdr: vendored, referenced by hooks/remind.sh
+        # pull: only hooks/remind.sh ("Run the pull skill") matches; "/pull/12", "After a pull", and vendored "pull request" ignored!
+        self.assertEqual(by_skill["pull"]["referenced_by"], ["hooks/remind.sh"])
+
+        # beta-helper: referenced from alpha/scripts/invoke.py
+        self.assertEqual(by_skill["beta-helper"]["referenced_by"], ["alpha"])
+
+        # herdr: vendored, referenced by hooks/remind.sh (script comment "# ... $herdr" ignored)
         self.assertEqual(by_skill["herdr"]["scope"], "vendored")
         self.assertEqual(by_skill["herdr"]["referenced_by"], ["hooks/remind.sh"])
 

@@ -558,7 +558,59 @@ def count_antigravity_invocations(
     return manual, auto, meta
 
 
-def read_skill_texts(skill_dir: Path) -> str:
+SCRIPT_TEXT_EXTS = frozenset({".py", ".sh", ".bash", ".zsh", ".rb", ".js", ".ts", ".mjs", ".cjs", ".pl", ".swift"})
+IGNORED_SCRIPT_DIRS = frozenset({"__pycache__", "node_modules", "vendor", "tests"})
+GENERIC_GIT_VERB_SKILLS = frozenset({"pull", "push"})
+COMMENT_LINE_RE = re.compile(r"^\s*#")
+
+
+def list_non_ignored_script_files(scripts_dir: Path, repo_root: Path | None) -> list[Path]:
+    if not scripts_dir.is_dir():
+        return []
+    if repo_root is not None and (repo_root / ".git").exists():
+        try:
+            proc = subprocess.run(
+                ["git", "-C", str(repo_root), "ls-files", "-co", "--exclude-standard", "--", str(scripts_dir)],
+                capture_output=True,
+                text=True,
+                timeout=5,
+                check=False,
+            )
+            if proc.returncode == 0:
+                return [repo_root / rel for rel in proc.stdout.splitlines() if rel.strip()]
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+    out: list[Path] = []
+    for p in sorted(scripts_dir.rglob("*")):
+        if not p.is_file():
+            continue
+        rel_parts = p.relative_to(scripts_dir).parts
+        if any(pt.startswith(".") or pt in IGNORED_SCRIPT_DIRS for pt in rel_parts):
+            continue
+        out.append(p)
+    return out
+
+
+def read_text_script(path: Path) -> str:
+    if not path.is_file() or path.name.startswith(".") or path.suffix in (".pyc", ".pyo"):
+        return ""
+    if path.suffix.lower() not in SCRIPT_TEXT_EXTS:
+        try:
+            if path.stat().st_size > 256_000:
+                return ""
+            head = path.read_bytes()[:4096]
+        except OSError:
+            return ""
+        if b"\x00" in head or not head.startswith(b"#!"):
+            return ""
+    try:
+        raw = path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return ""
+    return "\n".join(line for line in raw.splitlines() if not COMMENT_LINE_RE.match(line))
+
+
+def read_skill_texts(skill_dir: Path, repo_root: Path | None = None) -> str:
     parts: list[str] = []
     for p in sorted(skill_dir.rglob("*.md")):
         if not p.is_file() or p.name.startswith(".") or "tests" in p.parts:
@@ -567,7 +619,27 @@ def read_skill_texts(skill_dir: Path) -> str:
             parts.append(p.read_text(encoding="utf-8", errors="replace"))
         except OSError:
             continue
+    for sp in list_non_ignored_script_files(skill_dir / "scripts", repo_root):
+        txt = read_text_script(sp)
+        if txt:
+            parts.append(txt)
     return "\n".join(parts)
+
+
+def build_reference_pattern(name: str) -> re.Pattern[str]:
+    esc = re.escape(name)
+    if name in GENERIC_GIT_VERB_SKILLS:
+        return re.compile(
+            rf"skills/{esc}(?![A-Za-z0-9_.-])"
+            rf"|(?<![A-Za-z0-9_.:/-])[\$/]{esc}(?![A-Za-z0-9_./-])"
+            rf"|`?{esc}`?\s*(?:スキル|skill\b)"
+            rf"|`{esc}`\s*(?:を使う|で行う|へ委譲|に委譲)"
+        )
+    return re.compile(
+        rf"skills/{esc}(?![A-Za-z0-9_.-])"
+        rf"|(?<!git )(?<![A-Za-z0-9_./-]){esc}(?![A-Za-z0-9_.-])"
+        rf"|(?<![A-Za-z0-9_.:/-])/{esc}(?![A-Za-z0-9_./-])"
+    )
 
 
 def collect_repo_config_sources(roots: list[Path]) -> list[tuple[str, str]]:
@@ -606,12 +678,13 @@ def collect_repo_config_sources(roots: list[Path]) -> list[tuple[str, str]]:
 
 
 def collect_cross_references(skills: list[dict[str, Any]], roots: list[Path]) -> None:
-    """Find mentions of each skill name in other skills' Markdown files and repo config/hook files."""
-    patterns = {
-        s["name"]: re.compile(rf"(?<!git )(?<![A-Za-z0-9_.-]){re.escape(s['name'])}(?![A-Za-z0-9_.-])")
+    """Find mentions of each skill name in own skills' Markdown/scripts and repo config/hook files."""
+    patterns = {s["name"]: build_reference_pattern(s["name"]) for s in skills}
+    texts_by_skill = [
+        (s["name"], read_skill_texts(s["dir"], s["root"]))
         for s in skills
-    }
-    texts_by_skill = [(s["name"], read_skill_texts(s["dir"])) for s in skills]
+        if s["scope"] != "vendored"
+    ]
     config_sources = collect_repo_config_sources(roots)
 
     for target in skills:
