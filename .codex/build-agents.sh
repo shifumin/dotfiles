@@ -1,6 +1,6 @@
 #!/bin/bash
 # Build generated agent instruction files from single-source-of-truth files:
-#   - .codex/AGENTS.md         (AGENTS.md + emma.md body)
+#   - .codex/AGENTS.md         (.agents/AGENTS.md + emma.md body)
 #   - .gemini/config/GEMINI.md (emma.md body for Antigravity)
 #
 # Usage:
@@ -9,7 +9,7 @@
 set -euo pipefail
 
 DOTFILES_DIR="$(cd "$(dirname "$0")/.." && pwd)"
-shared="$DOTFILES_DIR/AGENTS.md"
+shared="$DOTFILES_DIR/.agents/AGENTS.md"
 persona="$DOTFILES_DIR/.claude/output-styles/emma.md"
 codex_target="$DOTFILES_DIR/.codex/AGENTS.md"
 gemini_target="$DOTFILES_DIR/.gemini/config/GEMINI.md"
@@ -29,7 +29,7 @@ render_codex() {
 <!--
   GENERATED FILE — DO NOT EDIT.
   Built by .codex/build-agents.sh from:
-    - AGENTS.md                      (shared rules for all agents)
+    - .agents/AGENTS.md              (shared rules for all agents)
     - .claude/output-styles/emma.md  (persona SSOT, body only)
   Edit those sources, then run .codex/build-agents.sh and commit the result.
 -->
@@ -52,7 +52,7 @@ render_gemini() {
 # Persona
 
 EOF
-  strip_frontmatter "$persona"
+  strip_frontmatter "$persona" | sed 's/^### /## /'
 }
 
 sync_file() {

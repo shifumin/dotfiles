@@ -147,14 +147,14 @@ prune_broken_links() {
 echo "=== dotfiles setup ==="
 
 # ── エージェント用グローバル指示書の生成 ──
-# 共有の AGENTS.md と persona 正本 (.claude/output-styles/emma.md) から
+# 共有の .agents/AGENTS.md と persona 正本 (.claude/output-styles/emma.md) から
 # .codex/AGENTS.md と .gemini/config/GEMINI.md を生成してからリンクする（冪等）
 "$DOTFILES_DIR/.codex/build-agents.sh"
 
 for item in "${dir_links[@]}" "${file_links[@]}" "${claude_links[@]}"; do
   link_item "$item"
 done
-link_path "$DOTFILES_DIR/AGENTS.md" "$HOME/.claude/CLAUDE.md"
+link_path "$DOTFILES_DIR/.agents/AGENTS.md" "$HOME/.claude/CLAUDE.md"
 
 # ── .claude/skills/ の自作スキル個別リンク ──
 # skills/を丸ごとリンクすると gh skill install が置くサードパーティ実体と共存できないため
@@ -193,7 +193,7 @@ if [[ ${#t3_ag_configs[@]} -eq 0 ]]; then
   echo "WARN: T3 Code Antigravity config dir not found (~/.t3/userdata/providers/antigravity/*/config); launch T3 Code once and re-run setup.sh"
 else
   for t3_config in "${t3_ag_configs[@]}"; do
-    link_path "$DOTFILES_DIR/AGENTS.md" "$t3_config/AGENTS.md"
+    link_path "$DOTFILES_DIR/.agents/AGENTS.md" "$t3_config/AGENTS.md"
     link_path "$DOTFILES_DIR/.gemini/config/GEMINI.md" "$t3_config/GEMINI.md"
     # 旧 setup.sh が生成した実ファイルが残っていれば消してから ~/.gemini/config/skills.json へリンク
     if [[ -f "$t3_config/skills.json" && ! -L "$t3_config/skills.json" ]]; then
