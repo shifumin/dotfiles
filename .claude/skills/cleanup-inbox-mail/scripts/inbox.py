@@ -1,21 +1,23 @@
 #!/usr/bin/env python3
 """Fetch / apply for cleanup-inbox-mail.
 
-fetch <cat>...       Query categories in parallel, print Markdown tables (JST dates),
-                     and save the shown IDs to STATE for `apply`.
-apply [--dry-run]    Trash spam / archive+mark-read the IDs saved by the last fetch,
-                     re-query to verify, and print the result lines.
+fetch [<cat>...]                         Query categories in parallel, print Markdown tables
+                                         (JST dates), and save the shown IDs to STATE for `apply`.
+apply [<cat>...] [--exclude <id>...]     Trash spam / archive+mark-read the IDs saved by the last
+      [--dry-run]                        fetch (optionally narrowed to categories or excluding IDs),
+                                         re-query to verify, and print the result lines.
 
 Categories: spam purchases social promotions
 """
 from __future__ import annotations
 
 import json
+import shutil
 import subprocess
 import sys
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
-from email.utils import parsedate_to_datetime
+from email.utils import parseaddr, parsedate_to_datetime
 from pathlib import Path
 from typing import Any
 
@@ -48,10 +50,17 @@ class GwsError(Exception):
     """Raised when a `gws` command fails or returns an API error."""
 
 
+def gws_cmd(args: list[str]) -> list[str]:
+    if shutil.which("gws"):
+        return ["gws", *args]
+    return ["mise", "exec", "--", "gws", *args]
+
+
 def triage(query: str) -> list[dict[str, Any]]:
     try:
         out = subprocess.run(
-            ["gws", "gmail", "+triage", "--query", query, "--max", str(MAX_FETCH), "--format", "json"],
+            gws_cmd(["gmail", "+triage", "--query", query, "--max", str(MAX_FETCH), "--format", "json"]),
+            stdin=subprocess.DEVNULL,
             capture_output=True,
             text=True,
             timeout=GWS_TIMEOUT_SECONDS,
@@ -77,19 +86,43 @@ def triage(query: str) -> list[dict[str, Any]]:
     return messages if isinstance(messages, list) else []
 
 
+def _parse_datetime(date: str | None) -> datetime | None:
+    if not date:
+        return None
+    try:
+        parsed = parsedate_to_datetime(date)
+        if parsed.tzinfo is None:
+            parsed = parsed.replace(tzinfo=timezone.utc)
+        return parsed.astimezone(JST)
+    except (TypeError, ValueError, IndexError, OverflowError):
+        return None
+
+
 def jst(date: str | None) -> str:
     if not date:
         return ""
-    try:
-        return parsedate_to_datetime(date).astimezone(JST).strftime("%Y-%m-%d %H:%M")
-    except (TypeError, ValueError, IndexError):
-        return date
+    parsed = _parse_datetime(date)
+    return parsed.strftime("%Y-%m-%d %H:%M") if parsed is not None else date.strip()
+
+
+def _sort_key(msg: dict[str, Any]) -> tuple[int, float]:
+    parsed = _parse_datetime(msg.get("date"))
+    if parsed is None:
+        return (0, 0.0)
+    return (1, parsed.timestamp())
 
 
 def sender(raw: str | None) -> str:
-    text = raw or ""
-    name = text.split("<")[0].strip().strip('"').strip()
-    return name or text.strip("<>")
+    text = (raw or "").strip()
+    if not text:
+        return ""
+    name, addr = parseaddr(text)
+    cleaned_name = name.strip().strip('"').strip()
+    if cleaned_name:
+        return cleaned_name
+    if addr:
+        return addr
+    return text.strip("<>")
 
 
 def cell(s: str | None) -> str:
@@ -102,7 +135,7 @@ def fetch_all(cats: list[str]) -> dict[str, list[dict[str, Any]]]:
         return {}
 
     def run(c: str) -> list[dict[str, Any]]:
-        return sorted(triage(CATS[c][1]), key=lambda m: jst(m.get("date")), reverse=True)
+        return sorted(triage(CATS[c][1]), key=_sort_key, reverse=True)
 
     with ThreadPoolExecutor(max_workers=len(cats)) as ex:
         return dict(zip(cats, ex.map(run, cats)))
@@ -119,7 +152,7 @@ def table(cat: str, msgs: list[dict[str, Any]]) -> list[str]:
     for i, m in enumerate(msgs, 1):
         subj = cell(m.get("subject")) or "(件名なし)"
         rows.append(
-            f"| {i} | {cell(sender(m.get('from')))} | {subj} | {jst(m.get('date'))} | {link(cat, m['id'])} |"
+            f"| {i} | {cell(sender(m.get('from')))} | {subj} | {cell(jst(m.get('date')))} | {link(cat, m['id'])} |"
         )
     if len(msgs) >= MAX_FETCH:
         rows.append("")
@@ -163,7 +196,8 @@ def gws(args: list[str], dry: bool) -> str | None:
         return None
     try:
         out = subprocess.run(
-            ["gws", "gmail", "users", "messages", *args],
+            gws_cmd(["gmail", "users", "messages", *args]),
+            stdin=subprocess.DEVNULL,
             capture_output=True,
             text=True,
             timeout=GWS_TIMEOUT_SECONDS,
@@ -189,11 +223,55 @@ def load_state() -> dict[str, list[str]]:
     return {c: list(ids) for c, ids in data.items() if c in CATS and isinstance(ids, list)}
 
 
-def apply(dry: bool) -> int:
+def parse_apply_args(raw_args: list[str]) -> tuple[list[str], set[str], bool]:
+    cats: list[str] = []
+    excluded: set[str] = set()
+    dry = False
+    i = 0
+    while i < len(raw_args):
+        arg = raw_args[i]
+        if arg == "--dry-run":
+            dry = True
+            i += 1
+        elif arg == "--exclude":
+            if i + 1 >= len(raw_args) or raw_args[i + 1].startswith("-"):
+                raise ValueError("--exclude requires a message ID")
+            excluded.add(raw_args[i + 1])
+            i += 2
+        elif arg.startswith("--exclude="):
+            val = arg.partition("=")[2]
+            if not val:
+                raise ValueError("--exclude requires a message ID")
+            excluded.add(val)
+            i += 1
+        elif arg in CATS:
+            if arg not in cats:
+                cats.append(arg)
+            i += 1
+        else:
+            raise ValueError(f"unknown apply argument: {arg}")
+    return cats, excluded, dry
+
+
+def apply(selected_cats: list[str] | None = None, excluded_ids: set[str] | None = None, *, dry: bool = False) -> int:
     state = load_state()
+    excluded = excluded_ids or set()
+    if selected_cats:
+        not_fetched = [c for c in selected_cats if c not in state]
+        if not_fetched:
+            raise GwsError(f"category not in last fetch state: {not_fetched} (run `fetch` first)")
+        target_cats = [c for c in ORDER if c in selected_cats]
+    else:
+        target_cats = [c for c in ORDER if c in state]
+
+    target_ids_by_cat: dict[str, list[str]] = {}
+    excluded_count_by_cat: dict[str, int] = {}
     jobs: list[list[str]] = []
-    for c in ORDER:
-        ids = state.get(c, [])
+    for c in target_cats:
+        orig_ids = state.get(c, [])
+        ids = [msg_id for msg_id in orig_ids if msg_id not in excluded]
+        target_ids_by_cat[c] = ids
+        excluded_count_by_cat[c] = len(orig_ids) - len(ids)
         if not ids:
             continue
         if c == "spam":
@@ -215,28 +293,40 @@ def apply(dry: bool) -> int:
     if dry:
         return 0
 
-    active_cats = [c for c in ORDER if state.get(c)]
-    after = fetch_all(active_cats)
+    try:
+        active_cats = [c for c in target_cats if target_ids_by_cat.get(c)]
+        after = fetch_all(active_cats)
+    finally:
+        STATE.unlink(missing_ok=True)
 
     print("## クリーンアップ完了\n")
     has_failure = False
-    for c in ORDER:
-        if c not in state:
-            continue
-        ids = state[c]
+    for c in target_cats:
+        orig_ids = state[c]
+        ids = target_ids_by_cat[c]
+        excl = excluded_count_by_cat[c]
         if not ids:
-            print(f"- **{CATS[c][0]}**: 対象なし")
+            suffix = f"（除外 {excl}件）" if excl else ""
+            print(f"- **{CATS[c][0]}**: 対象なし{suffix}")
             continue
-        now = {m["id"] for m in after.get(c, [])}
+        after_msgs = after.get(c, [])
+        now = {m["id"] for m in after_msgs}
         left = [i for i in ids if i in now]
-        new = len(now - set(ids))
+        # Exclude all originally fetched IDs so intentionally excluded messages are not counted as new arrivals.
+        unprocessed = len(now - set(orig_ids))
         if left:
             has_failure = True
             line = f"- **{LABELS[c]}**: {len(ids) - len(left)}件 ✅ / 失敗 {len(left)}件 ❌ ({', '.join(left)})"
         else:
             line = f"- **{LABELS[c]}**: {len(ids)}件 ✅"
-        if new:
-            line += f"（処理中に新着 {new}件、未処理）"
+        if excl:
+            line += f"（除外 {excl}件）"
+        if unprocessed:
+            if len(orig_ids) >= MAX_FETCH:
+                more = "以上" if len(after_msgs) >= MAX_FETCH else ""
+                line += f"（上限外・新着 {unprocessed}件{more}、未処理）"
+            else:
+                line += f"（処理中に新着 {unprocessed}件、未処理）"
         print(line)
 
     if errors:
@@ -245,7 +335,6 @@ def apply(dry: bool) -> int:
         for e in dict.fromkeys(errors):
             print(f"- {e}")
 
-    STATE.unlink(missing_ok=True)
     return 1 if has_failure else 0
 
 
@@ -262,7 +351,12 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"unknown category: {bad}", file=sys.stderr)
                 return 2
             return fetch(cats)
-        return apply("--dry-run" in args[1:])
+        try:
+            selected_cats, excluded_ids, dry = parse_apply_args(args[1:])
+        except ValueError as exc:
+            print(str(exc), file=sys.stderr)
+            return 2
+        return apply(selected_cats, excluded_ids, dry=dry)
     except GwsError as exc:
         print(str(exc), file=sys.stderr)
         return 1
