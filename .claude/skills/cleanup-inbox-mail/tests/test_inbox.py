@@ -178,6 +178,94 @@ class TestInbox(unittest.TestCase):
         self.assertIn("## クリーンアップ完了", out)
         self.assertFalse(self.state.exists())
 
+    def test_gws_cmd_falls_back_to_mise_when_gws_not_on_path(self) -> None:
+        with mock.patch.object(inbox.shutil, "which", return_value=None):
+            self.assertEqual(inbox.gws_cmd(["gmail", "+triage"]), ["mise", "exec", "--", "gws", "gmail", "+triage"])
+        with mock.patch.object(inbox.shutil, "which", return_value="/opt/bin/gws"):
+            self.assertEqual(inbox.gws_cmd(["gmail", "+triage"]), ["gws", "gmail", "+triage"])
+
+    def test_malformed_dates_naive_utc_and_angle_bracket_senders(self) -> None:
+        msgs = [
+            {
+                "id": "m_bad",
+                "from": '"<Support>" <support@example.com>',
+                "subject": "Bad date",
+                "date": "Yesterday | Urgent\nLine",
+            },
+            {
+                "id": "m_naive",
+                "from": "plain@example.com",
+                "subject": "Naive UTC",
+                "date": "Fri, 20 Nov 2026 01:00:30",
+            },
+            {
+                "id": "m_earlier_sec",
+                "from": "plain@example.com",
+                "subject": "Same minute earlier second",
+                "date": "Fri, 20 Nov 2026 01:00:05 +0000",
+            },
+        ]
+        with mock.patch.object(inbox.subprocess, "run", return_value=completed(0, json.dumps({"messages": msgs}))):
+            code, out, err = run_cli("fetch", "spam")
+
+        self.assertEqual(code, 0, err)
+        # Valid dates sort newest-first (01:00:30 before 01:00:05), and unparseable "Yesterday..." sinks last
+        self.assertLess(out.index("m_naive"), out.index("m_earlier_sec"))
+        self.assertLess(out.index("m_earlier_sec"), out.index("m_bad"))
+        self.assertIn("| 1 | plain@example.com | Naive UTC | 2026-11-20 10:00 |", out)
+        self.assertIn("| 3 | <Support> | Bad date | Yesterday \\| Urgent Line |", out)
+
+    def test_apply_subset_categories_and_exclude_ids_without_false_new_count(self) -> None:
+        self.state.write_text(json.dumps({"spam": ["s1"], "purchases": ["p1"], "promotions": ["m1", "m2"]}))
+        calls: list[list[str]] = []
+
+        def fake_run(cmd: list[str], **kwargs) -> subprocess.CompletedProcess[str]:
+            calls.append(cmd)
+            if "+triage" in cmd:
+                # m2 remains unread because it was intentionally excluded
+                return completed(0, json.dumps({"messages": [{"id": "m2", "date": ""}]}))
+            return completed(0, "{}")
+
+        with mock.patch.object(inbox.subprocess, "run", side_effect=fake_run):
+            code, out, err = run_cli("apply", "promotions", "--exclude", "m2")
+
+        self.assertEqual(code, 0, err)
+        self.assertIn("- **プロモーションアーカイブ**: 1件 ✅（除外 1件）", out)
+        self.assertNotIn("新着", out)
+        self.assertNotIn("迷惑メール", out)
+        self.assertNotIn("購入", out)
+        write_cmds = [" ".join(c) for c in calls if "+triage" not in c]
+        self.assertEqual(len(write_cmds), 1)
+        self.assertIn('"ids": ["m1"]', write_cmds[0])
+
+    def test_apply_backlog_over_max_fetch_is_not_mislabeled_as_pure_new_mail(self) -> None:
+        fetched = [f"m{i}" for i in range(inbox.MAX_FETCH)]
+        remaining_older = [{"id": f"old_{i}", "date": ""} for i in range(50)]
+        self.state.write_text(json.dumps({"promotions": fetched}))
+
+        def fake_run(cmd: list[str], **kwargs) -> subprocess.CompletedProcess[str]:
+            if "+triage" in cmd:
+                return completed(0, json.dumps({"messages": remaining_older}))
+            return completed(0, "{}")
+
+        with mock.patch.object(inbox.subprocess, "run", side_effect=fake_run):
+            code, out, err = run_cli("apply")
+
+        self.assertEqual(code, 0, err)
+        self.assertIn("- **プロモーションアーカイブ**: 100件 ✅（上限外・新着 50件、未処理）", out)
+
+    def test_apply_rejects_unknown_args_and_unfetched_categories(self) -> None:
+        self.state.write_text(json.dumps({"spam": ["s1"]}))
+        code_bad_arg, _, err_bad_arg = run_cli("apply", "--bogus")
+        self.assertEqual(code_bad_arg, 2)
+        self.assertIn("unknown apply argument", err_bad_arg)
+
+        code_unfetched, _, err_unfetched = run_cli("apply", "purchases")
+        self.assertEqual(code_unfetched, 1)
+        self.assertIn("category not in last fetch state", err_unfetched)
+        # State is preserved when rejected before running jobs
+        self.assertTrue(self.state.exists())
+
 
 if __name__ == "__main__":
     unittest.main()
