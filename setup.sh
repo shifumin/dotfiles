@@ -295,6 +295,23 @@ fi
 # herdr 更新後に setup.sh を流せば SKILL.md が追従する（差分が出たら commit する）
 "$DOTFILES_DIR/.claude/sync-herdr-skill.sh" || echo "WARN: herdr skill sync failed"
 
+# ── playwright-cli 公式スキルをインストール済み CLI 同梱版に同期 ──
+# リポジトリには vendoring せず、ローカル @playwright/cli が同梱する公式スキルを直接配置する
+sync_playwright_cli_skill() {
+  if ! command -v playwright-cli &>/dev/null; then
+    echo "SKIP (playwright-cli not installed): playwright-cli skill sync"
+    return 0
+  fi
+  local pw_entry pw_agent pw_dir
+  for pw_entry in "claude:$HOME/.claude/skills/playwright-cli" "agents:$HOME/.agents/skills/playwright-cli"; do
+    pw_agent="${pw_entry%%:*}"
+    pw_dir="${pw_entry#*:}"
+    command rm -rf "$pw_dir"
+    NO_UPDATE_NOTIFIER=1 playwright-cli install --skills="$pw_agent" --global
+  done
+}
+sync_playwright_cli_skill || echo "WARN: playwright-cli skill sync failed"
+
 # ── Cursor エディタのシンボリックリンク ──
 # Cursor設定は ~/Library/Application Support/ にあるため
 # 標準のlink_itemパターンに合わないので個別にリンク
