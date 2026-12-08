@@ -47,6 +47,7 @@ Skill-specific argument tables override these shortcuts.
 
 - Run Ruby (`bundle`, `rails`, `rspec`, `ruby`) and Node.js (`pnpm`, `node`, `npm`) through `mise exec --`, prefixing each subcommand in compound commands (`mise exec -- bundle install && mise exec -- bundle exec rspec`).
 - **macOS zsh environment**:
+  - No word-splitting on unquoted `$VAR` and unmatched globs abort (`no matches found`); wrap bash-specific syntax in `bash <<'SCRIPT' ... SCRIPT`.
   - `noclobber` is on: use `>|` to overwrite existing files.
   - `rm`, `cp`, `mv` are aliased with `-i`: use `command rm -f` / `command cp -f` / `command mv -f`.
   - Quote `@{...}` (`'@{upstream}'`, `'HEAD@{1}'`) so zsh does not brace-expand it.
