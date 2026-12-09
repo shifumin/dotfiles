@@ -11,6 +11,7 @@
 # playwright-cli is installed at user scope from the local @playwright/cli binary via `playwright-cli install --skills=<claude|agents> --global` (setup.sh syncs both ~/.claude/skills and ~/.agents/skills)
 # japanese-tech-writing is a single-file gist SKILL.md (gh skill cannot install gists); vendored in .claude/skills/japanese-tech-writing from https://gist.github.com/k16shikano/fd287c3133457c4fd8f5601d34aa817d (update = manual diff vs gist)
 anthropics/skills skill-creator@e4bb5d960d87126ff3b3a8af1a104b7db67560ba
+cloudflare/skills skills/cf-cli/SKILL.md
 mattpocock/skills productivity/grilling@6654f6b60cd9d5be8b54c6fafe44346dabeb3b76
 mizchi/skills meta/empirical-prompt-tuning/SKILL.md@5aaf2d126a04a8b079fd5184eb1860f232afffd3
 yusukebe/ax ax
