@@ -44,6 +44,7 @@ Skill-specific argument tables override these shortcuts.
 
 ## Tool Constraints
 
+- **Cloudflare**: Use the `cf` CLI unless the project has a Wrangler configuration file.
 - **Web fetch & browser escalation**: Start with `ax` (never bare `curl` for HTML scraping). Escalate by failure reason:
   - 403 / bot-blocked read-only public page (or known 403 sites like `dic.pixiv.net`, `w.atwiki.jp`) → `cf-md <URL>` (serial; fall back to `agent-browser` if auth unavailable; never auto-route to web archives).
   - HTTP 200 JS-rendered SPA, empty `<body>`, exact DOM/`<title>`, or general login/interaction → `agent-browser`.
