@@ -1,6 +1,6 @@
 ---
 name: reorganize-commits
-description: "ブランチのコミット履歴をレビューしやすい「独立して revert できる意図」単位へ再構成し、backup ブランチと tree 一致検証のうえ承認後に force-with-lease push する。「コミット整理/まとめ」「履歴を綺麗に」「squash」「分け直して」「reorganize-commits」等で使用。対象外: 未コミット変更の新規コミットや既存履歴のそのまま push（push スキル）。"
+description: "ブランチのコミット履歴をレビューしやすい「独立して revert できる意図」単位へ再構成し、backup ブランチと tree 一致検証のうえ承認後に force-with-lease push する。「コミット整理/まとめ」「履歴を綺麗に」「squash」「分け直して」「reorganize-commits」等で使用。対象外: 未コミット変更の新規コミットや既存履歴のそのまま push。"
 ---
 
 # コミット履歴の再構成

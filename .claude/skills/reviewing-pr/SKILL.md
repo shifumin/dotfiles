@@ -111,4 +111,4 @@ gh api --paginate "repos/<owner>/<repo>/pulls/<number>/reviews" \
 ## エラー処理・使い分け
 
 - PR 未発見 / 404: URL 形式と `gh auth status` を案内
-- レビュー指摘への対応・返信は `review-pr-comments`、commit + push は `push` を使う
+- レビュー指摘への対応・返信は `review-pr-comments` を使う

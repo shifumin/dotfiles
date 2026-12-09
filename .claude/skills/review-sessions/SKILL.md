@@ -104,6 +104,6 @@ SKILLS_TSV=<OUT>/skills.tsv
    - dotfiles で新規スキル追加時: `.claude/skills/<name>/` 作成後、`./setup.sh`（サンドボックス外）でリンク
    - 個人 vault で追加・改名・削除時: `.claude/skills/<name>/` 変更後、`.agents/sync-skills.sh` を実行して `.agents/` も一緒にコミット
 3. 反映完了後、`command rm -rf "$OUT"` で一時ディレクトリを削除する（反映対象なしで終了するときも同様）
-4. コミット前にユーザー確認を取り、今回変えたファイルだけを明示パスでステージ・Conventional Commits でコミットし、push は `push` スキルで行う
+4. コミット前にユーザー確認を取り、今回変えたファイルだけを明示パスでステージし、Conventional Commits でコミット・push する
 
 最後に反映結果を「対象・変えたこと・なぜ」の表で報告し、見送り分とユーザー側対応事項を添える。
