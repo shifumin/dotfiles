@@ -16,7 +16,8 @@ description: "公開リポジトリのファイル内容と Git 履歴（コミ�
 | 引数なし / `full` | 全量監査（既定） | tracked ＋ `.gitignore` 外の untracked ＋ 全 Git 履歴（全ブランチ・タグ） |
 | `unpushed` | 未 push 監査 | ワーキングツリー変更（staged / unstaged / untracked）＋ `'@{upstream}..HEAD'` |
 | `diff` | 差分監査 | ワーキングツリー変更（staged / unstaged / untracked）のみ |
-| `staged` | コミット前ゲート | staged diff の追加行・新規ステージ済み危険ファイルのみ（Critical または PUBLIC/UNKNOWN 時の denylist 一致で exit 1。`push` スキルからも利用） |
+| `staged` | コミット前ゲート | staged diff の追加行・新規ステージ済み危険ファイルのみ（Critical または PUBLIC/UNKNOWN 時の denylist 一致で exit 1） |
+| `pre-push` | push 前ゲート | `pre-push` フック（`~/.config/git/hooks/pre-push`）から呼ばれ、push 対象の未リモートコミット（追加行・追加ファイル名・コミットメッセージ・ref 名）を検査（Critical または PUBLIC/UNKNOWN 時の denylist 一致で exit 1） |
 | `<rev>..<rev>` / `<rev>` | 範囲監査 | 指定リビジョン範囲のコミット履歴 |
 
 - `.gitignore` 対象は現行ツリーでは除外し、過去履歴への混入のみ検出する
@@ -24,8 +25,8 @@ description: "公開リポジトリのファイル内容と Git 履歴（コミ�
 
 ## 設定ファイルとマスク原則
 
-- **Denylist**: `~/.config/push-denylist.txt`（`push` スキルと共通、1 行 1 語・大文字小文字無視・`#` コメント可）。未作成なら警告を出しつつ検査を続行し、レポートで作成フォーマットを案内する
-- **Allowlist（任意）**: `~/.config/public-audit-allowlist.txt`（1 行 1 ルール、`#` コメント可）。完全・部分一致リテラルのほか `re:<正規表現>`、`path:<glob>` に対応
+- **Denylist**: `~/.config/push-denylist.txt`（`~/.config/git/hooks/pre-push` と共通、1 行 1 語・大文字小文字無視・`#` コメント可）。未作成なら警告を出しつつ検査を続行し、レポートで作成フォーマットを案内する
+- **Allowlist（任意）**: `~/.config/public-audit-allowlist.txt`（1 行 1 ルール、`#` コメント可）。完全・部分一致リテラルのほか `re:<正規表現>`、`path:<glob>`、リポジトリ限定プレフィックス `repo:<owner/repo> <ルール>` に対応
 - **マスク原則**: 検出した秘匿情報・個人情報・denylist 一致語は、チャット・レポートに生出力しない。必ず先頭・末尾だけ残した伏せ字マスク（例: `ghp_****abcd`, `ab****@ex****.com`）と、ファイル・行・コミット SHA で特定できるように報告する
 
 ## 処理フロー

@@ -12,6 +12,7 @@
 [core]
   autocrlf = input             # CRLFを自動変換
   editor = nvim
+  hooksPath = ~/.config/git/hooks
   quotepath = false
   pager = delta
 

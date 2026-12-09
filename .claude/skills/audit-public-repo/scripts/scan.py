@@ -186,16 +186,23 @@ class Allowlist:
         self.path_globs = path_globs
 
     @classmethod
-    def load(cls, path: Path) -> "Allowlist":
+    def load(cls, path: Path, repo_id: str = "") -> "Allowlist":
         literals: list[str] = []
         regexes: list[re.Pattern[str]] = []
         path_globs: list[str] = []
         if not path.is_file():
             return cls(literals, regexes, path_globs)
+        repo_low = repo_id.strip().lower()
         for raw in path.read_text(encoding="utf-8", errors="replace").splitlines():
             line = raw.strip()
             if not line or line.startswith("#"):
                 continue
+            if line.startswith("repo:"):
+                scope_part, _, rest = line.partition(" ")
+                repo_pat = scope_part[5:].strip().lower()
+                line = rest.strip()
+                if not line or not repo_low or not fnmatch.fnmatch(repo_low, repo_pat):
+                    continue
             if line.startswith("re:"):
                 try:
                     regexes.append(re.compile(line[3:].strip()))
@@ -290,9 +297,23 @@ def is_binary_bytes(sample: bytes) -> bool:
     return b"\x00" in sample
 
 
+GITHUB_SLUG_RE = re.compile(r"github\.com[:/]([A-Za-z0-9._-]+/[A-Za-z0-9._-]+?)(?:\.git)?/?$")
+ZERO_OID_RE = re.compile(r"^0+$")
+
+
 def should_skip_entropy(path: str) -> bool:
-    name = os.path.basename(path)
-    return name in ENTROPY_SKIP_BASENAMES or name.endswith(ENTROPY_SKIP_SUFFIXES)
+    norm = path.replace("\\", "/")
+    name = os.path.basename(norm)
+    if name in ENTROPY_SKIP_BASENAMES or name.endswith(ENTROPY_SKIP_SUFFIXES):
+        return True
+    if "/.obsidian/plugins/" in f"/{norm}" and name == "main.js":
+        return True
+    return False
+
+
+def extract_github_slug(url: str) -> str:
+    m = GITHUB_SLUG_RE.search((url or "").strip())
+    return m.group(1) if m else ""
 
 
 def extract_public_handles(repo: Path) -> set[str]:
@@ -305,11 +326,31 @@ def extract_public_handles(repo: Path) -> set[str]:
     return handles
 
 
-def get_visibility(repo: Path) -> tuple[str, str]:
+def get_visibility(repo: Path, remote_name: str = "origin", remote_url: str = "") -> tuple[str, str]:
+    target_url = (remote_url or "").strip()
+    if not target_url and remote_name and "/" not in remote_name and ":" not in remote_name:
+        cfg = run_git(repo, ["config", "--get", f"remote.{remote_name}.url"])
+        if cfg.returncode == 0:
+            target_url = cfg.stdout.strip()
+    if not target_url:
+        cfg = run_git(repo, ["config", "--get", "remote.origin.url"])
+        if cfg.returncode == 0:
+            target_url = cfg.stdout.strip()
+
+    slug = extract_github_slug(target_url)
+    # Non-GitHub explicit URL (e.g. local bare remote or self-hosted git): skip gh network call.
+    if target_url and not slug:
+        return "UNKNOWN", ""
+
+    gh_cmd = ["gh", "repo", "view"]
+    if slug:
+        gh_cmd.append(slug)
+    gh_cmd.extend(["--json", "visibility,nameWithOwner"])
     try:
         res = subprocess.run(
-            ["gh", "repo", "view", "--json", "visibility,nameWithOwner"],
+            gh_cmd,
             cwd=str(repo),
+            stdin=subprocess.DEVNULL,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             text=True,
@@ -319,10 +360,10 @@ def get_visibility(repo: Path) -> tuple[str, str]:
         )
         if res.returncode == 0:
             data = json.loads(res.stdout)
-            return data.get("visibility", "UNKNOWN"), data.get("nameWithOwner", "")
+            return data.get("visibility", "UNKNOWN"), (data.get("nameWithOwner") or slug)
     except (FileNotFoundError, subprocess.TimeoutExpired, json.JSONDecodeError):
         pass
-    return "UNKNOWN", ""
+    return "UNKNOWN", slug
 
 
 def load_denylist(path: Path) -> tuple[list[str], bool]:
@@ -743,6 +784,270 @@ def scan_staged(
     return findings, warnings
 
 
+def parse_pre_push_lines(raw_stdin: str) -> list[tuple[str, str, str, str]]:
+    updates: list[tuple[str, str, str, str]] = []
+    for raw in raw_stdin.splitlines():
+        parts = raw.strip().split()
+        if len(parts) != 4:
+            continue
+        local_ref, local_oid, remote_ref, remote_oid = parts
+        if ZERO_OID_RE.match(local_oid):
+            continue
+        updates.append((local_ref, local_oid, remote_ref, remote_oid))
+    return updates
+
+
+def collect_pre_push_commits(
+    repo: Path,
+    updates: list[tuple[str, str, str, str]],
+    remote_name: str,
+) -> list[str]:
+    named_remote = bool(remote_name and "/" not in remote_name and ":" not in remote_name)
+    has_remote_refs = (
+        bool(run_git(repo, ["for-each-ref", "--count=1", f"refs/remotes/{remote_name}"]).stdout.strip())
+        if named_remote
+        else False
+    )
+    has_any_remote_refs = bool(run_git(repo, ["for-each-ref", "--count=1", "refs/remotes"]).stdout.strip())
+
+    commits: list[str] = []
+    seen: set[str] = set()
+    for _, local_oid, _, remote_oid in updates:
+        if run_git(repo, ["cat-file", "-e", f"{local_oid}^{{commit}}"]).returncode != 0:
+            continue
+        if not ZERO_OID_RE.match(remote_oid) and run_git(
+            repo, ["cat-file", "-e", f"{remote_oid}^{{commit}}"]
+        ).returncode == 0:
+            rev_args = [f"{remote_oid}..{local_oid}"]
+        elif has_remote_refs:
+            rev_args = [local_oid, "--not", f"--remotes={remote_name}"]
+        elif has_any_remote_refs:
+            rev_args = [local_oid, "--not", "--remotes"]
+        else:
+            rev_args = [local_oid]
+
+        res = run_git(repo, ["rev-list", *rev_args])
+        for sha in res.stdout.splitlines():
+            sha = sha.strip()
+            if sha and sha not in seen:
+                seen.add(sha)
+                commits.append(sha)
+    return commits
+
+
+def scan_pre_push(
+    repo: Path,
+    updates: list[tuple[str, str, str, str]],
+    remote_name: str,
+    denylist: list[str],
+    denylist_exists: bool,
+    denylist_path: Path,
+    allowlist: Allowlist,
+    public_handles: set[str],
+    visibility: str,
+) -> tuple[list[Finding], list[str]]:
+    """Fast pre-push gate for commits and ref names leaving the machine.
+
+    Blocks on Critical findings in all repos, and on denylist matches when
+    repository visibility is PUBLIC or UNKNOWN.
+    """
+    check_denylist = visibility in ("PUBLIC", "UNKNOWN")
+    active_denylist = denylist if check_denylist else []
+    warnings: list[str] = []
+    if check_denylist and not denylist_exists:
+        warnings.append(f"WARN: repository visibility={visibility}, denylist not found: {denylist_path}")
+
+    findings: list[Finding] = []
+
+    # 1. Check pushed ref names against denylist
+    if active_denylist:
+        checked_refs: set[str] = set()
+        for local_ref, _, remote_ref, _ in updates:
+            for ref in (local_ref, remote_ref):
+                if not ref or ref == "(delete)" or ref in checked_refs:
+                    continue
+                checked_refs.add(ref)
+                ref_low = ref.lower()
+                for term in active_denylist:
+                    if term.lower() in ref_low and not allowlist.matches_value(term, ref):
+                        findings.append(
+                            Finding(
+                                "High",
+                                "Denylist in ref name",
+                                "pre-push",
+                                ref,
+                                mask_value(term),
+                                "Pushed branch or tag matches denylist",
+                            )
+                        )
+
+    commits = collect_pre_push_commits(repo, updates, remote_name)
+    if not commits:
+        return findings, warnings
+
+    stdin_shas = "\n".join(commits) + "\n"
+
+    # 2. Commit messages
+    sep = "\x1f"
+    rec = "\x1e"
+    meta_proc = subprocess.run(
+        ["git", "-C", str(repo), "log", "--no-walk", "--stdin", "--date=short", f"--format=%H{sep}%ad{sep}%B{rec}"],
+        input=stdin_shas,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+    )
+    for entry in meta_proc.stdout.split(rec):
+        entry = entry.strip("\n")
+        if not entry:
+            continue
+        parts = entry.split(sep, 2)
+        if len(parts) < 3:
+            continue
+        sha, date_s, body = parts
+        short = sha[:8]
+        for line_no, mline in enumerate(body.splitlines(), start=1):
+            if not mline.strip():
+                continue
+            for f in scan_text_line(
+                mline,
+                f"commit:{short} (msg:{line_no}, {date_s})",
+                "",
+                "pre-push",
+                active_denylist,
+                allowlist,
+                public_handles,
+                commit=short,
+            ):
+                if f.severity == "Critical" or f.category == "Denylist match":
+                    findings.append(f)
+
+    # 3. Added/Copied/Modified/Renamed filenames across pushed commits
+    paths_proc = subprocess.run(
+        [
+            "git",
+            "-C",
+            str(repo),
+            "log",
+            "--no-walk",
+            "--root",
+            "-m",
+            "--first-parent",
+            "--stdin",
+            "--diff-filter=ACMR",
+            "--name-only",
+            "--format=__COMMIT__ %H",
+        ],
+        input=stdin_shas,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+    )
+    cur_sha = ""
+    seen_files: set[tuple[str, str]] = set()
+    for line in paths_proc.stdout.splitlines():
+        if line.startswith("__COMMIT__ "):
+            cur_sha = line.split()[1][:8]
+            continue
+        rel = line.strip()
+        if not rel or allowlist.matches_path(rel) or (rel, cur_sha) in seen_files:
+            continue
+        seen_files.add((rel, cur_sha))
+        for f in check_filename(rel, "pre-push", commit=cur_sha):
+            if f.severity == "Critical":
+                findings.append(f)
+
+    # 4. Added diff lines across pushed commits (--root covers initial commit; --cc covers conflict resolutions)
+    diff_proc = subprocess.Popen(
+        [
+            "git",
+            "-C",
+            str(repo),
+            "log",
+            "--no-walk",
+            "--root",
+            "--cc",
+            "--stdin",
+            "-p",
+            "-U0",
+            "--no-color",
+            "--src-prefix=a/",
+            "--dst-prefix=b/",
+            "--format=__AUDIT_COMMIT__ %H %ad",
+            "--date=short",
+        ],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+    )
+    assert diff_proc.stdin is not None and diff_proc.stdout is not None
+    diff_proc.stdin.write(stdin_shas)
+    diff_proc.stdin.close()
+
+    cur_sha = ""
+    cur_date = ""
+    cur_file = ""
+    cur_line = 0
+    plus_cols = 1
+    COMBINED_HUNK_RE = re.compile(r"^(@{2,})\s+.*?\+(\d+)(?:,\d+)?\s+\1")
+    for raw_line in diff_proc.stdout:
+        line = raw_line.rstrip("\r\n")
+        if line.startswith("__AUDIT_COMMIT__ "):
+            parts = line.split()
+            cur_sha = parts[1][:8] if len(parts) > 1 else ""
+            cur_date = parts[2] if len(parts) > 2 else ""
+            cur_file = ""
+            cur_line = 0
+            plus_cols = 1
+            continue
+        if line.startswith("+++ b/"):
+            cur_file = line[6:]
+            cur_line = 0
+            continue
+        if line.startswith("+++ "):
+            cur_file = ""
+            cur_line = 0
+            continue
+        if line.startswith("@@"):
+            cm = COMBINED_HUNK_RE.match(line)
+            if cm:
+                plus_cols = max(1, len(cm.group(1)) - 1)
+                cur_line = int(cm.group(2))
+            continue
+        prefix = line[:plus_cols]
+        if not prefix or "+" not in prefix or any(ch not in ("+", " ") for ch in prefix):
+            continue
+        content = line[plus_cols:]
+        file_loc = f"{cur_file}:{cur_line}" if (cur_file and cur_line) else cur_file
+        loc = f"commit:{cur_sha} {file_loc} ({cur_date})".strip() if file_loc else f"commit:{cur_sha} ({cur_date})"
+        if cur_line:
+            cur_line += 1
+        if not content.strip():
+            continue
+        for f in scan_text_line(
+            content,
+            loc,
+            cur_file,
+            "pre-push",
+            active_denylist,
+            allowlist,
+            public_handles,
+            commit=cur_sha,
+        ):
+            if f.severity == "Critical" or f.category == "Denylist match":
+                findings.append(f)
+    diff_proc.wait()
+
+    return findings, warnings
+
+
 def deduplicate_and_summarize(findings: list[Finding]) -> tuple[list[Finding], dict[str, int]]:
     seen: set[tuple[str, str, str, str, str]] = set()
     unique: list[Finding] = []
@@ -846,11 +1151,13 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--repo", default=".", help="Path inside target Git repository (default: .)")
     parser.add_argument(
         "--mode",
-        choices=("full", "unpushed", "diff", "range", "staged"),
+        choices=("full", "unpushed", "diff", "range", "staged", "pre-push"),
         default="full",
-        help="Audit scope (staged exits 1 on Critical or PUBLIC/UNKNOWN denylist match)",
+        help="Audit scope (staged/pre-push exit 1 on Critical or PUBLIC/UNKNOWN denylist match)",
     )
     parser.add_argument("--range", dest="rev_range", default=None, help="Git revision range when --mode range")
+    parser.add_argument("--remote", default="origin", help="Remote name passed to pre-push hook (default: origin)")
+    parser.add_argument("--remote-url", default="", help="Remote URL passed to pre-push hook")
     parser.add_argument("--denylist", default=str(DEFAULT_DENYLIST), help="Path to denylist file")
     parser.add_argument("--allowlist", default=str(DEFAULT_ALLOWLIST), help="Path to optional allowlist file")
     parser.add_argument("--format", choices=("markdown", "json"), default="markdown", help="Output format")
@@ -866,9 +1173,51 @@ def main(argv: list[str] | None = None) -> int:
     denylist_path = Path(args.denylist).expanduser()
     allowlist_path = Path(args.allowlist).expanduser()
     denylist, denylist_exists = load_denylist(denylist_path)
-    allowlist = Allowlist.load(allowlist_path)
     public_handles = extract_public_handles(repo)
-    visibility, name_with_owner = get_visibility(repo)
+
+    if args.mode == "pre-push":
+        updates = parse_pre_push_lines(sys.stdin.read())
+        if not updates:
+            return 0
+        visibility, name_with_owner = get_visibility(repo, remote_name=args.remote, remote_url=args.remote_url)
+        allowlist = Allowlist.load(allowlist_path, repo_id=name_with_owner)
+        raw_findings, push_warnings = scan_pre_push(
+            repo,
+            updates,
+            args.remote,
+            denylist,
+            denylist_exists,
+            denylist_path,
+            allowlist,
+            public_handles,
+            visibility,
+        )
+        findings, counts = deduplicate_and_summarize(raw_findings)
+        for w in push_warnings:
+            print(w, file=sys.stderr)
+        if args.format == "json":
+            payload = {
+                "repo": str(repo),
+                "name_with_owner": name_with_owner,
+                "visibility": visibility,
+                "mode": "pre-push",
+                "denylist_exists": denylist_exists,
+                "warnings": push_warnings,
+                "counts": counts,
+                "findings": [asdict(f) for f in findings],
+            }
+            print(json.dumps(payload, ensure_ascii=False, indent=2))
+        elif findings:
+            for f in findings:
+                print(f"[{f.severity}] {f.category} | {f.location} | {f.masked_value} | {f.detail}", file=sys.stderr)
+            print(
+                f"ERROR: push blocked — {len(findings)} finding(s) detected (visibility={visibility})",
+                file=sys.stderr,
+            )
+        return 1 if findings else 0
+
+    visibility, name_with_owner = get_visibility(repo, remote_name=args.remote, remote_url=args.remote_url)
+    allowlist = Allowlist.load(allowlist_path, repo_id=name_with_owner)
 
     if args.mode == "staged":
         raw_findings, staged_warnings = scan_staged(

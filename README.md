@@ -35,6 +35,7 @@ cd dotfiles
 
 - `.gitconfig` - Git configuration
 - `.config/git/ignore` - Global gitignore (Git default XDG path)
+- `.config/git/hooks/` - Global Git hooks (chains repo-local hooks and runs `audit-public-repo` pre-push check)
 
 ### Editor
 
@@ -96,7 +97,7 @@ The file does not hold custom commands, quicklinks, or snippets. Move those with
 
 ```
 .config/
-├── git/         # Global gitignore (→ ~/.config/git/ignore)
+├── git/         # Global gitignore and Git hooks (→ ~/.config/git/{ignore,hooks})
 ├── karabiner/   # Karabiner-Elements key remapping
 ├── sheldon/     # Zsh plugin manager
 ├── nvim/        # Neovim (dein.vim)
