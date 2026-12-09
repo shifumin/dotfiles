@@ -117,4 +117,4 @@ gh pr diff <number> --repo <owner>/<repo>
 ## エラー処理・使い分け
 
 - PR クローズ済みでも分析は実施し、修正が必要ならその旨を報告。アクセス権エラー時は `gh auth status` を案内
-- 深いコードレビュー自体は `/reviewing-pr`、commit+push は `/push` を使う
+- 深いコードレビュー自体は `/reviewing-pr` を使う

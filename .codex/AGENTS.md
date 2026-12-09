@@ -63,7 +63,7 @@ Skill-specific argument tables override these shortcuts.
 
 ## Git & Code
 
-- **Commits**: English Conventional Commits (`feat:`, `fix:`, `docs:`, etc.) with optional body; project rules override.
+- **Commits & Git**: English Conventional Commits (`feat:`, `fix:`, `docs:`, etc.; project rules override), split into independently revertable units. Stage target paths explicitly (never `git add .` / `-A`), pass `GIT_EDITOR=true` on non-interactive rebase/merge, and never bypass Git hooks (`--no-verify`).
 - **Tests**: Cover public interfaces only (not private methods).
 - **Ruby YARD**: Add `@param`, `@return`, and `@raise` to public methods you add or modify; do not retrofit untouched methods.
 - **Skills**: Run `bash <<'SCRIPT'` blocks from `SKILL.md` verbatim (update the skill first if changes are needed). Never write `$0`–`$9` in `SKILL.md` or `.claude/commands/*.md` (Claude Code slash-command expansion strips them; pass env vars and write `$(0)`/`$(1)` in `awk`).
