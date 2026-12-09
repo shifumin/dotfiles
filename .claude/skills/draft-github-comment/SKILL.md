@@ -1,91 +1,69 @@
 ---
 name: draft-github-comment
-description: "GitHub へのコメント・返信（PR レビュー指摘返信、レビュー本文指摘返信、PR/Issue コメント、Approve/動作確認、質問回答）を本人の過去コメント文体に合わせて作成し、依頼があれば承認後に投稿する。「返信を作って」「このコメントに返して」「PRにコメントして」「返信の下書きを見せて」等で使用。対象外: 指摘の対応要否判断（review-pr-comments）、レビュアー所見の作成。"
+description: "GitHub の PR/Issue コメント・返信（レビュー指摘・レビュー本文指摘への返信、Approve/動作確認、質問回答）を本人の過去コメント文体に合わせて作成し、依頼時は承認後に投稿する。「このコメントに返して」「PRにコメントして」「返信の下書きを見せて」等で使用。対象外: 対応要否判断・resolve（review-pr-comments）、PR レビュー（reviewing-pr）、Slack 投稿（draft-slack-message）。"
 ---
 
 # GitHub コメントの作成
 
-本人が書いたと読める文面を作る。相手（人か bot か等）で文体が変わるため、毎回本人の過去コメントから文体を取る。
+本人が書いたと読める文面を、相手（人か bot か）や返信の種類に合わせて毎回本人の過去コメントから文体を取って作る。
 
-## モード
-
-どちらのモードでも**承認なしで投稿しない**。
-
-| 依頼 | モード |
-|---|---|
-| 「下書きを見せて」「返信を考えて」など投稿の指示がない | 文面をチャットへ出して終了 |
-| 「返信して」「コメントして」など投稿を頼まれた | チャットで承認を得てから投稿・読み返し検証 |
+- **承認なしで投稿しない**: 「返信して」「コメントして」など投稿を頼まれた依頼でも、まずチャットで承認を得てから投稿する（投稿指示がなければチャット提示で終了）
+- スレッドの resolve は行わない（必要時は `review-pr-comments` に従う）
 
 ## 手順
 
-### 1. 投稿先を決める
+### 1. 投稿先の確認と過去コメント取得
 
 | 対象 | 投稿先 |
 |---|---|
 | 行コメント（レビュースレッド） | そのスレッドへの返信 |
-| レビュー本文内の指摘（差分外・Nitpick 等、行コメントになっていないもの） | PR コメント。冒頭で指摘の見出しを引用し、対象を明示する |
-| PR / Issue 全体 | PR / Issue へのコメント |
+| レビュー本文内の指摘（差分外・Nitpick 等、行コメントでないもの） | PR コメント（冒頭で指摘の見出し等を `>` 引用し対象を明示） |
+| Approve を伴うコメント（動作確認＋Approve 等） | PR Review（`APPROVE`） |
+| PR / Issue 全体（Approve なしの動作確認・質問回答等） | PR / Issue コメント |
 
-### 2. 投稿先を読む
-
-スレッドなら全体、PR / Issue コメントなら関連する前後コメントを読む。相手が使っている呼び名（機能名・クラス名・チケット）を控え、表記を揃える。
-
-### 3. 本人の過去コメントを読む
-
-同梱スクリプトで本人の過去コメントを 5〜10 件取得する（`gh api user` で毎回 login を取得し、同じ PR / Issue → 同じ相手 → 最近参加した PR の順に優先収集）。
+投稿先（スレッド全体、または PR / Issue の前後コメント）を読んで相手の呼び名（機能名・クラス名・チケット）に表記を揃えつつ、並行して本人の過去コメントを取得する:
 
 ```bash
-python3 -B <SKILL_DIR>/scripts/fetch_my_comments.py \
+/usr/bin/env python3 -B -I ~/.claude/skills/draft-github-comment/scripts/fetch_my_comments.py \
   --repo "<owner>/<repo>" \
   [--pr <number>] \
   [--target-user "<reviewer_login>"] \
   [--limit 10]
 ```
 
-- 相手の種類（人か bot か）と返信の種類（対応した・見送る・質問回答・Approve/動作確認）が近いものを重視する
-- 過去コメントが 0 件または少ない場合は、`AGENTS.md` のルールと対象リポジトリの既存コメントの雰囲気に合わせる
+- 相手の種類（人か bot か）と返信の種類（対応報告・見送り・質問回答・Approve/動作確認）が近いものを重視する
+- 0 件または少ない場合（取得不可時を含む）は、`AGENTS.md` のルールと対象リポジトリの既存コメントの雰囲気に合わせる
 
-### 4. 文体を抽出する
+### 2. 文面を書く
 
-相手の種類ごとに次を確認する（人には短く砕けた返信、bot には理由を箇条書きにした丁寧な返信など）。
+相手ごとの過去コメントの文体（人には短く砕けた返信、bot には理由を箇条書きにした丁寧な返信など）に、`AGENTS.md` の「Posts as the user」ルールと次の制約を重ねる。
 
-- 書き出し・締め（お礼の有無、定型表現）
-- 絵文字の有無と種類
-- コミットの示し方
-- 長さと構成（結論先出しか、理由の粒度）
-
-本人が使っていない言い回し（例:「おっしゃるとおりです」）は使わない。
-
-### 5. 文面を書く
-
-手順 4 の文体に、`AGENTS.md` の「Posts as the user」ルールと次のルールを重ねる。
-
+- 過去コメントにない言い回し（例:「おっしゃるとおりです」）は使わない
 - 対応コミットは短い SHA のリンクで示す（`[abc1234](https://github.com/<owner>/<repo>/pull/<n>/commits/<full_sha>)`）。未 push ならリンク欄をプレースホルダのまま提示し、push 後に差し替えてから投稿する（プレースホルダのまま投稿しない）
 - 見送る場合は根拠（コード・仕様・データ）を添えて理由を書く
 - 指摘を受けて本人の過去コメントの誤りが分かった場合は一言触れる
-- 平易に書き、依頼にない話題を足さない
+- 依頼にない話題を足さない
 
-### 6. 提示と承認
+### 3. 提示と投稿（投稿は承認後のみ）
 
-文面と、文体参照元のコメントリンク 1〜2 件をチャットへ出す。下書きモードならここで終了する。
+文面をチャットへ提示する（参照した過去コメントがあればリンク 1〜2 件を添える）。投稿指示がなければここで終了する。
 
-### 7. 投稿して読み返す（投稿モード・承認後のみ）
+投稿依頼時は承認後に投稿し、返却された URL（スレッド返信なら対象スレッド / `in_reply_to_id`）を読み返して投稿先を確認する:
 
-PR 操作用の MCP ツール（`pull_request_respond` 等）が利用できる環境では、PR への返信・コメントにそちらを優先する。Issue コメント（Issue 用 MCP ツールが無い場合）や MCP 非対応環境では `gh` CLI を使い、改行やバッククォートの破損を防ぐため `mktemp` ファイル経由で `-F body=@"$BODY_FILE"` を渡す。
+- **MCP ツール利用可能時**: PR スレッド返信・PR コメントは `pull_request_respond`（スレッド返信は GraphQL の `reviewThreadId` `PRRT_...` を渡し、`resolved` は指定しない）、Approve 付きは `pull_request_review`（`verdict: "approve"`, `expectedHeadSha`, `body`）、Issue コメントは `comment_on_issue`（URL 指定）を優先する
+- **`gh` CLI（MCP 非対応時）**: 改行やバッククォート破損を防ぐため末尾 `XXXXXX` の `mktemp` ファイル経由で渡す:
+  ```bash
+  tmp="${TMPDIR:-/tmp}"
+  BODY_FILE=$(mktemp "${tmp%/}/gh-comment.XXXXXX")
+  trap 'command rm -f "$BODY_FILE"' EXIT
+  cat >| "$BODY_FILE" <<'EOF'
+  <承認済み本文>
+  EOF
 
-```bash
-BODY_FILE=$(mktemp "${TMPDIR:-/tmp}/gh-comment.XXXXXX.md")
-trap 'command rm -f "$BODY_FILE"' EXIT
-cat >| "$BODY_FILE" <<'EOF'
-<承認済み本文>
-EOF
-
-# スレッドへの返信（<root_comment_id> は in_reply_to_id が null のルートコメント ID）
-gh api "repos/<owner>/<repo>/pulls/<n>/comments/<root_comment_id>/replies" -F "body=@$BODY_FILE"
-# PR / Issue へのコメント
-gh api "repos/<owner>/<repo>/issues/<n>/comments" -F "body=@$BODY_FILE"
-```
-
-- スレッド返信の REST エンドポイントはルートコメント ID を要求する（返信コメントの ID を渡すと失敗するため、スレッド先頭のコメント ID を使う）
-- 投稿後、返却された `html_url`（およびスレッド返信なら `in_reply_to_id`）を読み返して意図どおりの場所に投稿されたことを確認する
-- resolve はこのスキルでは行わない（必要時は `review-pr-comments` に従う）
+  # スレッド返信（<root_comment_id> は in_reply_to_id が null の先頭コメント数値 ID。返信 ID は不可）
+  gh api "repos/<owner>/<repo>/pulls/<n>/comments/<root_comment_id>/replies" -F "body=@$BODY_FILE"
+  # PR / Issue コメント
+  gh api "repos/<owner>/<repo>/issues/<n>/comments" -F "body=@$BODY_FILE"
+  # Approve 付きレビュー投稿
+  gh pr review <n> --repo "<owner>/<repo>" --approve --body-file "$BODY_FILE"
+  ```
