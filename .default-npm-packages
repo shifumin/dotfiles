@@ -1,6 +1,7 @@
 @googleworkspace/cli
 @openai/codex
 @playwright/cli
+cf
 difit
 npm-check-updates
 pnpm
