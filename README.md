@@ -91,7 +91,7 @@ The file does not hold custom commands, quicklinks, or snippets. Move those with
 ### Other
 
 - `.default-npm-packages` - Default npm packages
-- `.local/bin/cf-md` - `cf-md <URL>` prints a page as Markdown via Cloudflare Browser Rendering (token from `CLOUDFLARE_BR_*` env, `~/.config/cf-md/env`, or 1Password)
+- `.local/bin/cf-md` - `cf-md <URL>` prints a page as Markdown via `cf browser-run quick-action markdown` (needs the `cf` npm package; credentials from `CLOUDFLARE_BR_*` env or `~/.config/cf-md/env`). To keep them in 1Password, write the env file once with `op inject`.
 
 ## Directory Structure
 
