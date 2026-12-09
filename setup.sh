@@ -12,6 +12,7 @@ fi
 # ── ディレクトリ単位のシンボリックリンク ──
 # 内容が全てdotfiles管理のディレクトリ
 dir_links=(
+  ".config/git/hooks"
   ".config/nvim"
   ".config/ghostty"
   ".config/sheldon"

@@ -1,0 +1,40 @@
+#!/bin/bash
+set -euo pipefail
+
+# Prepend Homebrew paths so GUI Git clients (Obsidian Git, T3 Code, Cursor, etc.) find gh and python3.
+for d in /opt/homebrew/bin /usr/local/bin; do
+  if [[ -d "$d" && ":$PATH:" != *":$d:"* ]]; then
+    PATH="$d:$PATH"
+  fi
+done
+export PATH
+
+tmp="${TMPDIR:-/tmp}"
+stdin_file="$(mktemp "${tmp%/}/git-pre-push.XXXXXX")"
+trap 'rm -f "$stdin_file"' EXIT
+cat > "$stdin_file"
+
+# 1. Chain to repository-local pre-push hook first (supports normal repos and linked worktrees).
+if common_dir="$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null || git rev-parse --git-common-dir 2>/dev/null)"; then
+  local_hook="$common_dir/hooks/pre-push"
+  if [[ -x "$local_hook" && ! -d "$local_hook" ]]; then
+    self_dir="$(cd "$(dirname "$0")" && pwd -P)"
+    local_dir="$(cd "$(dirname "$local_hook")" 2>/dev/null && pwd -P || true)"
+    if [[ -n "$local_dir" && "$local_dir" != "$self_dir" ]]; then
+      "$local_hook" "$@" < "$stdin_file"
+    fi
+  fi
+fi
+
+# 2. Enforce secret and public-repo denylist scan on pushed commits and ref names.
+self_real_dir="$(cd "$(dirname "$0")" && pwd -P)"
+scanner="$HOME/.claude/skills/audit-public-repo/scripts/scan.py"
+if [[ ! -f "$scanner" ]]; then
+  scanner="$self_real_dir/../../../.claude/skills/audit-public-repo/scripts/scan.py"
+fi
+if [[ -f "$scanner" ]]; then
+  /usr/bin/env python3 -B -I "$scanner" \
+    --mode pre-push \
+    --remote "${1:-origin}" \
+    --remote-url "${2:-}" < "$stdin_file"
+fi
