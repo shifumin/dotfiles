@@ -325,6 +325,9 @@ if [[ -d "$cursor_source" ]]; then
   done
 fi
 
+# ── AI ツールのキャッシュ類を Time Machine の対象外にする（macOS のみ・冪等） ──
+"$DOTFILES_DIR/scripts/exclude-from-time-machine.sh" || echo "WARN: Time Machine exclusion failed"
+
 # ── 削除・移行済みリンクの自動掃除 ──
 # 旧 ~/.gitignore symlink（.config/git/ignore へ分離済み）
 if [[ -L "$HOME/.gitignore" && "$(readlink "$HOME/.gitignore")" == "$DOTFILES_DIR/.gitignore" ]]; then
