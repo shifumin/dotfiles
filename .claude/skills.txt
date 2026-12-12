@@ -14,4 +14,5 @@ anthropics/skills skill-creator@e4bb5d960d87126ff3b3a8af1a104b7db67560ba
 cloudflare/skills skills/cf-cli/SKILL.md
 mattpocock/skills productivity/grilling@6654f6b60cd9d5be8b54c6fafe44346dabeb3b76
 mizchi/skills meta/empirical-prompt-tuning/SKILL.md@5aaf2d126a04a8b079fd5184eb1860f232afffd3
+nanaism/yomiyasu yomiyasu
 yusukebe/ax ax
