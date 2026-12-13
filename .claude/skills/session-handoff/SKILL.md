@@ -104,7 +104,7 @@ description: 現在のセッションを次のセッション向けの引き継�
 - `t3-code` MCP server（`t3_thread_launch` 等）が利用できる
 
 1. MCP ツール `t3_thread_launch` が使える場合は、次を渡して呼ぶ（完了は待たず、返ってきた `threadId`・リンク・ファイルパスを報告する）:
-   - `title`: 短く時刻付き（例: `handoff 1530 <主題>`）
+   - `title`: 主題だけを短く（例: `ログイン画面の不具合調査`。`handoff` や時刻の接頭辞は付けない）
    - `message`: 書き出した引き継ぎファイルの内容（上限 120k 文字）
    - `projectId`: 渡さない（現在のプロジェクトを引き継ぐ）
 2. `t3_thread_launch` が使えない場合は CLI で起動する（T3 Code 起動中かつ `t3` が PATH にある前提）:
