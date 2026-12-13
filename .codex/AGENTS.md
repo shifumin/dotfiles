@@ -50,6 +50,7 @@ Skill-specific argument tables override these shortcuts.
   - HTTP 200 JS-rendered SPA, empty `<body>`, exact DOM/`<title>`, or general login/interaction → `agent-browser`.
   - Real Chrome / company SSO (`attach --cdp=chrome`, e.g. Google Docs/Sheets — check there before asking the user for downloads) or site-specific Playwright workarounds → `playwright-cli`.
   - Use built-in web fetch only when AI distillation of a long page is the goal.
+- **Desktop apps**: Operate native apps with `agent-desktop` (not `osascript` keystrokes or coordinate clicks); never add `--headed` unless the user asks.
 - **Notion MCP writes**: Wrap identifiers, paths, filenames, emails, and dotted words in backticks; build `old_str` from fetched text; use only `[A-Za-z0-9-]` in placeholders; verify by reading back.
 
 ## Shell Commands
