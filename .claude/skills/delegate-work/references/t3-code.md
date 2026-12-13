@@ -1,41 +1,59 @@
 # T3 Code
 
-既定は通常スレッド（`t3_thread_launch`）で起動する。左のサイドバーに並び、人も開いて書き込める。完了は子が `t3_thread_send` で親へ報告して知らせる（子側の許可は全体指示書の **T3 Code** 項目）。「サブで」と言われたときだけ「サブエージェントで起動する場合」に従う。
+既定は通常スレッド（`t3_thread_launch`）で起動する（本スキルの起動を通常スレッド作成へのユーザー承認として扱う）。左サイドバーに並び人も書き込め、質問や完了は子が `t3_thread_send` で親へ知らせる（子側の送信許可は全体指示書の **T3 Code** 項目）。「サブで」「サブエージェントで」と明示されたときだけ末尾の「サブエージェント起動」に従う。
 
 ## 起動
 
-1. スレッドで初めて委譲するときは `orchestrator_capabilities` を 1 回呼び、指定のエージェント種別・モデルが使えるか確かめる（使えなければその旨を伝えて止め、別の種別へ勝手に切り替えない）
-2. `t3_thread_list` の `currentThreadId` と結果の `link`（`t3-thread://v2/<environmentId>/...`）から、現在のスレッドの `threadId`・`environmentId`・タイトルを控える
-3. 依頼文の「完了条件」の末尾に次を足す:
+1. スレッドで初めて委譲するときは `orchestrator_capabilities` を 1 回呼び、指定のエージェント種別（有効かつ利用可能モデルあり）・モデルが使えるか確かめる（使えなければその旨を伝えて止め、別の種別へ勝手に切り替えない）
+2. 現在のスレッドの `threadId`・`environmentId`・タイトルを控える（`t3_thread_list` の `currentThreadId`、または先頭ページになければ `orchestrator_capabilities` の `parentThreadId` を `t3_thread_read` して `thread.title` と `thread.link`［`t3-thread://v2/<environmentId>/<threadId>`］から取得）
+3. 依頼文ファイルの「完了条件」末尾に次を追記する:
    ```markdown
-   - 最後に t3-code MCP の `t3_thread_send` で、親スレッド（threadId `<現在の threadId>`）へ `mode: "queue"` で上の報告を送る。送れなければ、その理由をこのスレッドで返答する
+   - 設計の判断などで確認が必要になったら、このスレッドで聞く（選択式の質問ツールを使う場合を含む）前に、t3-code MCP の `t3_thread_send`（未宣言ならツール検索で読み込む）で親スレッド（threadId `<現在の threadId>`）へ `mode: "queue"` で質問の内容を送る（質問ツールの確認は親に届かないため）
+   - 最後に t3-code MCP の `t3_thread_send`（未宣言ならツール検索で読み込む）で、親スレッド（threadId `<現在の threadId>`）へ `mode: "queue"` で上の報告を送る。送れなければ、その理由をこのスレッドで返答する
    ```
 4. `t3_thread_launch` を呼ぶ:
-   - `message`: 依頼文の本文をそのまま入れ、末尾に依頼文ファイルの絶対パスを記録として添える（子は会話の履歴を持たない）
-   - `title`: 依頼文の `<slug>`
-   - `modelSelection`: `{ instanceId, model }`。`instanceId` の既定は `codex`（Claude は `claudeAgent`、Gemini は `antigravity`、Grok は `cursor`）。`model` はユーザーの指定がなければ `orchestrator_capabilities` で該当 provider の先頭に出たもの
+   - `title`: 依頼文の `<作業の題名>`（短い日本語の主題。接頭辞や時刻は付けない）
+   - `message`: 依頼文の全文を入れ、末尾に `依頼文ファイル: <絶対パス>` を添える（子は会話履歴を持たない）
+   - `modelSelection`: `{ instanceId, model }`（推論設定等の指定時のみ `options` を追加）。`instanceId` の既定は `codex`（Claude は `claudeAgent`、Gemini は `antigravity`、Grok は `cursor`）。`model` 未指定時は `orchestrator_capabilities` で該当 provider の先頭モデルを選ぶ（`cursor` で Grok 指定時は `"default"`［Auto］を除いた先頭の `grok-*` を選ぶ）
    - `delegatedFrom`: 手順 2 で控えた `{ environmentId, threadId, title }`
-   - `projectId`: 依頼文に書いたパスでは子の作業先は変わらない。対象リポジトリが現在のプロジェクトと違うときは `t3_project_list` で引いた `projectId` を渡す（未登録ならユーザーに確認する）
-   - `workspaceStrategy`: 省略でプロジェクトのチェックアウト。ブランチや PR を分けるなら `{ type: "worktree", baseRef, startFromOrigin }`、既存 worktree なら `{ type: "existing_worktree", worktreePath }`（未コミットの変更は新規 worktree へ持ち込まれない）
+   - `projectId`: 対象リポジトリが現在のプロジェクトと違うときだけ `t3_project_list` で引いた `id` を渡す（依頼文のパスだけでは子の作業先は切り替わらない。未登録ならユーザーに確認する）
+   - `workspaceStrategy`:
+     - プロジェクトルートのチェックアウトで作業させる: 省略（親自身が worktree 上にいても、省略すると親の worktree ではなくプロジェクトルートになる）
+     - 親と同じ worktree または既存の別 worktree で作業させる: `{ type: "existing_worktree", worktreePath }`（親が worktree 上か不明なら `t3_worktree_status` で確認）
+     - ブランチや PR を分けて新規 worktree で作業させる: `{ type: "worktree", baseRef, startFromOrigin }`（未コミット変更は持ち込まれない。依頼文の `作業ツリー` は「起動時の作業ディレクトリ」とする）
+   - `notifyOnCompletion`: `true`（子の最初の実行が質問で止まったとき等にも親が一度起こされるため、質問前の `t3_thread_send` 送り忘れに気づける）
    - `runtimeMode`: 省略する（親の権限を引き継ぐ）
 
-報告する起動先は返った `link`。返った `threadId` を控える。
+返った `threadId` を控え、報告する起動先には返った `link` をそのまま記載する。
+
+## 既存の担当先への追加依頼
+
+- 新しく起動する前に、同じ対象（ファイル・記事・PR・ブランチ）をこのセッションから任せた通常スレッドがないか確かめる（控えを失っていれば下の「状況の確認」で探す）
+- 担当スレッドがあれば、同じファイルを編集している途中でも新しいスレッドは立てず（編集の衝突を防ぐため）、追加修正だけでなくレビュー等の読むだけの作業もそのスレッドへ `t3_thread_send`（相手が動いていても扱える `mode: "auto"`）で送る。ただし「初見の目で見てほしい」ときは新規スレッドを立てる
+- `message` は依頼文と同じ項目（`やること`・`やらないこと`・起動手順 3 の親への連絡条件を含めた `完了条件`）にし、背景・作業環境は差分だけ書いて末尾に `依頼文ファイル: <絶対パス>` を添える
+- 報告する送り先は返った `link`（そのまま記載）。状況の確認と完了後の扱いは新規起動と同じにする（`delegate_task` で起動したサブエージェントには `t3_thread_send` を使わず、新規に `delegate_task` を呼ぶ）
 
 ## 完了後
 
-子の報告が `[T3 Code: the agent in T3 thread "<threadId>" sent this message, not the user.]` 付きで届き、このスレッドが起こされる。報告は依頼の結果として扱い、`t3_thread_read` で子の最終返答と食い違いがないか確かめてから、項目ごとの対応状況を報告する。子がファイルを変更していれば差分レビューに進む。
+子の `t3_thread_send`（`[T3 Code: the agent in T3 thread "<threadId>" sent this message, not the user.]` 付き）または初回実行終了の通知（`notifyOnCompletion`）でこのスレッドが起こされる（`t3_thread_send` が届いていない起床時は下の「状況の確認」で子の状態を確かめる）。
+
+- **質問・確認の連絡**: 勝手に答えず、子の `link` と質問内容をユーザーに伝えて判断を仰ぐ（子スレッドで回答してもらうか、ユーザーから回答を預かって子へ返す）
+- **完了報告**: 依頼の結果として扱い、`t3_thread_read` で子の最終返答と食い違いがないか確かめてから項目ごとの対応状況を報告する。子がファイルを変更していれば差分レビューに進む（別 worktree の場合は `thread.worktreePath` の差分を見る）
 
 ## 状況の確認
 
-控えた `threadId` ごとに `t3_thread_read` で `status`（`running` / `completed` / `failed` 等）と最新の返答を確かめる。控えを失った（`/compact` 後等）ときは、`t3_thread_list` の `createdBy: "agent"` のスレッドを `t3_thread_read` し、最初のメッセージの `senderThreadId` が現在のスレッドのものを選ぶ。`pendingRequestCount` が 1 以上なら `t3_pending_request`（`action: "list"` / `"read"`、`threadId` に子）で質問を読む。承認待ちはこれに出ないため、子スレッドで承認するようユーザーに伝える。完了しているのに報告が届いていなければ、最終返答を読んで報告する。
+- 控えた `threadId` ごとに `t3_thread_read` で `thread.status`（`running` / `waiting` / `completed` / `failed` / `interrupted` 等）と最新の返答を確かめる
+- 控えを失った（`/compact` 後等）ときは、`t3_thread_list`（別プロジェクトを含む可能性があれば `allProjects: true`）から `createdBy: "agent"` のスレッドを取り、`t3_thread_read`（`afterPosition: -1, limit: 1` で先頭メッセージを取得）の `senderThreadId` が現在のスレッドと一致するものを選ぶ
+- `thread.pendingRequestCount` が 1 以上なら `t3_pending_request` で `action: "list"` → 返った `requestId` で `action: "read"`（いずれも `threadId` に子を指定）の順に質問を読む。`status` が `"waiting"` で `pendingRequestCount` が `0` なら権限承認待ちのため、子スレッドで承認するようユーザーに伝える
+- `completed` なのに報告が届いていなければ、子の最終返答を読んで報告する
 
-## サブエージェントで起動する場合
+## サブエージェント起動
 
-`delegate_task` を使う。完了で親が自動で起こされるため、依頼文に報告送信の条件は足さない。子は右パネルの Subagents タブに出て、親を Stop すると子も止まる。
+`delegate_task` を使う。完了で親が自動で起こされるため、依頼文に `t3_thread_send` の条件は足さない（子は右パネルの Subagents タブに出て、親を Stop すると子も止まる）。
 
-- `task`・`title`・`target.providerInstanceId`・`target.projectId`: 上の `message`・`title`・`instanceId`・`projectId` と同じ考え方で入れる（モデルや推論設定は指定があるときだけ `target.model` / `target.options`）
-- `isolation`: 親のチェックアウトなら `shared`（既定）、ブランチや PR を分けるなら `worktree`（親の HEAD から新規に作り、既存 worktree は指定できない）
+- `task`・`title`・`target.providerInstanceId`・`target.projectId`: 通常スレッドの `message`・`title`・`instanceId`・`projectId` と同じ（モデル・推論設定は指定時のみ `target.model` / `target.options` を渡し、`cursor` で Grok 指定時は `target.model` に先頭の `grok-*` を明示する）
+- `isolation`: 親と同じチェックアウト（親が worktree 上ならその worktree）は `shared`（既定）、新規 worktree で分けるなら `worktree`（親の HEAD から作成。既存別 worktree は指定不可）
 - `role`: 作業内容に合わせる（`implementation` / `research` / `review` / `test` 等）。`runtimeMode`・`mode` は省略する
-- 返った `taskId` を控え、返った `next` に従う
+- 返った `taskId` を控え、返った `next` に従う（報告する起動先は子スレッドの `link` をそのまま記載）
 - 完了で起こされたら `task_status` で `workState` が `result_available` かを確かめ、`latestTerminalStatus`（`completed` 以外は失敗・中断）と `summary` から報告する
-- 状況の確認は `t3_thread_list`（`includeSubagents: true`）を `parentThreadId` が現在のスレッドのものに絞る。`task_status` は完了で起こされた後にだけ読む
+- 状況の確認で控えがなければ `t3_thread_list`（`includeSubagents: true`、必要に応じ `allProjects: true`）を `parentThreadId` が現在のスレッドのものに絞り、進捗と質問・承認待ちは上の「状況の確認」と同じ手順で確かめる（`task_status` は完了で起こされた後にだけ読む）
