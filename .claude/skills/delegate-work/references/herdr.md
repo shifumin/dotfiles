@@ -27,7 +27,7 @@
 ## 既存の担当先への追加依頼
 
 - 同じ対象を担当して生存中のエージェントがあれば（`herdr agent get <agent>` で確認）、新ペインは立てない（初見の目でのレビューを求められたとき、または既に終了しているときだけ新ペインで起動する）
-- `idle` または `done` なら、差分の依頼文ファイルを書き出して `herdr agent prompt <agent> "次のファイルの追加依頼を読んで、すべて実行してください: <絶対パス>（最後に日本語で報告してください）" --wait --until working --until blocked --timeout 15000` で送る（非ゼロ終了や `blocked` 時の対処は起動時と同じ）
+- `idle` または `done` なら、先に `herdr agent read <agent> --source recent-unwrapped --lines 60` でユーザーとの直接やりとりを確認し、差分の依頼文ファイルを書き出して `herdr agent prompt <agent> "次のファイルの追加依頼を読んで、すべて実行してください: <絶対パス>（最後に日本語で報告してください）" --wait --until working --until blocked --timeout 15000` で送る（非ゼロ終了や `blocked` 時の対処は起動時と同じ）
 - `working` または `blocked` なら同一ファイルの競合や `agent_blocked` を避けるため新ペインも送信もせず、現在の状態をユーザーに伝えて判断を仰ぐ
 
 ## 完了後
