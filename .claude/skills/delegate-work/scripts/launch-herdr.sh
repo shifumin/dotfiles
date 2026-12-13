@@ -119,7 +119,7 @@ while ((idx < extra_len)); do
     next_arg="${extra_args[$((idx + 1))]}"
   fi
   case "$arg" in
-    --dangerously-bypass-approvals-and-sandbox|--dangerously-skip-permissions|--allow-dangerously-skip-permissions|--sandbox=danger-full-access|--permission-mode=bypassPermissions)
+    --dangerously-bypass-approvals-and-sandbox|--dangerously-bypass-hook-trust|--dangerously-skip-permissions|--allow-dangerously-skip-permissions|--sandbox=danger-full-access|-sdanger-full-access|--config=*danger-full-access*|-c*danger-full-access*|--permission-mode=bypassPermissions|-y|--yolo|--approval-mode=yolo)
       echo "Refusing unsafe sandbox/permission bypass flag: $arg" >&2
       exit 2
       ;;
@@ -130,13 +130,25 @@ while ((idx < extra_len)); do
       fi
       has_codex_approval_arg=1
       ;;
+    -c|--config)
+      if [[ "$next_arg" == *danger-full-access* ]]; then
+        echo "Refusing unsafe config override: $arg $next_arg" >&2
+        exit 2
+      fi
+      ;;
     --permission-mode)
       if [[ "$next_arg" == "bypassPermissions" ]]; then
         echo "Refusing unsafe permission mode: $arg $next_arg" >&2
         exit 2
       fi
       ;;
-    --approve-for-me|--full-auto|-a|--ask-for-approval|--ask-for-approval=*|--sandbox=*)
+    --approval-mode)
+      if [[ "$next_arg" == "yolo" ]]; then
+        echo "Refusing unsafe approval mode: $arg $next_arg" >&2
+        exit 2
+      fi
+      ;;
+    --approve-for-me|--full-auto|-a|-aon-request|-anever|--ask-for-approval|--ask-for-approval=*|--sandbox=*|-sread-only|-sworkspace-write)
       has_codex_approval_arg=1
       ;;
   esac
@@ -151,11 +163,11 @@ if [[ ! -f "$brief_file" || ! -s "$brief_file" ]]; then
   echo "Brief file missing or empty: $brief_file" >&2
   exit 1
 fi
-brief_dir=$(cd "$(dirname "$brief_file")" && pwd)
-brief_abs="$brief_dir/$(basename "$brief_file")"
+brief_dir=$(CDPATH='' cd -- "$(dirname -- "$brief_file")" >/dev/null && pwd)
+brief_abs="${brief_dir%/}/$(basename -- "$brief_file")"
 
 [[ -d "$cwd" ]] || { echo "cwd does not exist: $cwd" >&2; exit 1; }
-cwd=$(cd "$cwd" && pwd)
+cwd=$(CDPATH='' cd -- "$cwd" >/dev/null && pwd)
 
 if [[ -z "$raw_name" ]]; then
   stem=$(basename "$brief_abs")
