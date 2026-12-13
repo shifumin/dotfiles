@@ -34,6 +34,7 @@ DEFAULT_SETTINGS_JSON = HOME / ".claude" / "settings.json"
 # Upstream copies vendored into dotfiles or personal vault.
 VENDORED = {
     "agent-browser",
+    "agent-desktop",
     "herdr",
     "japanese-tech-writing",
     "playwright-cli",

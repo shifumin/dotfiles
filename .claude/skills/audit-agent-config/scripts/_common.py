@@ -10,6 +10,7 @@ from pathlib import Path
 VENDORED_SKILLS: frozenset[str] = frozenset(
     {
         "agent-browser",
+        "agent-desktop",
         "herdr",
         "japanese-tech-writing",
         "playwright-cli",
