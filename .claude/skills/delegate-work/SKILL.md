@@ -1,6 +1,6 @@
 ---
 name: delegate-work
-description: "方針を決めた作業を別エージェント（既定は Codex）へ依頼文ごと任せ、任せた作業の状況をこのセッションで把握する。Herdr 内は新ペイン、T3 Code 内は子スレッド（delegate_task）で起動する。「これ任せて」「Codex に任せて」「別ペインでやらせて」「任せた作業どうなってる？」等で使用。対象外: 次セッション引き継ぎ（session-handoff）、過去セッション再開（resume-session）。"
+description: "方針を決めた作業を別エージェント（既定は Codex）へ依頼文ごと任せ、任せた作業の状況をこのセッションで把握する。Herdr 内は新ペイン、T3 Code 内は通常スレッド（t3_thread_launch）で起動して完了報告を受け取る。「これ任せて」「Codex に任せて」「別ペインでやらせて」「任せた作業どうなってる？」等で使用。対象外: 次セッション引き継ぎ（session-handoff）、過去セッション再開（resume-session）。"
 ---
 
 # 作業を別エージェントに任せる
