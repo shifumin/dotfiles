@@ -43,7 +43,7 @@ Skill-specific argument tables override these shortcuts.
   - Real Chrome / company SSO (`attach --cdp=chrome`, e.g. Google Docs/Sheets — check there before asking the user for downloads) or site-specific Playwright workarounds → `playwright-cli`.
   - Use built-in web fetch only when AI distillation of a long page is the goal.
 - **Desktop apps**: Operate native apps with `agent-desktop` (not `osascript` keystrokes or coordinate clicks); never add `--headed` unless the user asks.
-- **T3 Code**: When a brief from a parent thread asks you to report completion to it via `t3_thread_send`, do it; the user has approved this.
+- **T3 Code**: When a brief from a parent thread asks you to send it your questions or completion report via `t3_thread_send`, do it; the user has approved this.
 - **Notion MCP writes**: Wrap identifiers, paths, filenames, emails, and dotted words in backticks; build `old_str` from fetched text; use only `[A-Za-z0-9-]` in placeholders; verify by reading back.
 
 ## Shell Commands
