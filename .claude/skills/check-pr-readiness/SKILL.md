@@ -13,9 +13,7 @@ PR 番号省略時は現在ブランチの PR。以下を並列で取得する:
 
 ```bash
 gh pr view [<number>] --json number,state,headRefOid,baseRefName,mergeable,mergeStateStatus,reviewDecision,labels,isDraft
-python3 -B ~/.claude/skills/review-pr-comments/scripts/pr_comments.py fetch "<PR URL>"
-gh api "repos/{owner}/{repo}/pulls/<number>/reviews" --paginate \
-  -q '.[] | select(.user.type == "Bot") | {user: .user.login, commit: .commit_id, state, submitted_at}'
+/usr/bin/env python3 -B -I ~/.claude/skills/review-pr-comments/scripts/pr_comments.py fetch "<PR URL>"
 gh pr checks [<number>] --required
 ```
 
@@ -24,7 +22,7 @@ gh pr checks [<number>] --required
 | 1 | マージ可否・コンフリクト | `mergeable` / `mergeStateStatus`。`CONFLICTING` なら `git fetch origin <base>` → `git merge-tree --write-tree --name-only origin/<base> HEAD` で対象ファイルまで出す |
 | 2 | 未解決スレッド | `unresolved_threads` のうち、最後の発言者が PR 作成者以外のもの |
 | 3 | レビュー本文の指摘 | `reviews_with_body` の Outside diff / Nitpick 等に、`issue_comments` の返信がないもの |
-| 4 | bot レビュー | 各 bot の最新レビューの `commit` が `headRefOid` と一致するか。本文やコメントに `Reviews paused` 等が出ていないか |
+| 4 | bot レビュー | `bot_reviews` の各 bot 最新レビューの `commit_id` が `headRefOid` と一致するか。本文やコメントに `Reviews paused` 等が出ていないか |
 | 5 | 必須チェック | `--required` の失敗・pending（必須チェック未設定でエラーなら `gh pr checks` 全体で見る）。失敗は最新の実行か、古い実行の残骸か区別する |
 | 6 | ラベル・approve・draft | リポジトリで必須のラベル（QA 結果、リリースノート等）、`reviewDecision`、`isDraft` |
 | 7 | 本文と差分のずれ | 気づいた点だけ挙げ、直すなら `update-pr-description` に委ねる |
