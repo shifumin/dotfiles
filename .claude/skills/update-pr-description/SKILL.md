@@ -13,7 +13,7 @@ PR 操作用 MCP ツール（`pull_request_read` / `pull_request_update`）が�
 
 1. **現在の本文と差分を取得する**（PR 番号省略時は現在ブランチの PR。PR が見つからない・diff が空なら確認して終了）:
    ```bash
-   BODY_FILE=$(mktemp "${TMPDIR:-/tmp}/pr-body.XXXXXX.md")
+   BODY_FILE=$(mktemp "${TMPDIR:-/tmp}/pr-body.XXXXXX")
    gh pr view [<number>] --json title,body,commits,baseRefName,headRefOid
    gh pr diff [<number>]
    ```
