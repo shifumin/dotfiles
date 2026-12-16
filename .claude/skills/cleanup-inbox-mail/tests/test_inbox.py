@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Tests for scripts/inbox.py.
 
-Run with: python3 -B .claude/skills/cleanup-inbox-mail/tests/test_inbox.py
+Run with: /usr/bin/env python3 -B -I .claude/skills/cleanup-inbox-mail/tests/test_inbox.py
 """
 from __future__ import annotations
 
@@ -28,6 +28,14 @@ def run_cli(*argv: str) -> tuple[int, str, str]:
     with redirect_stdout(out), redirect_stderr(err):
         code = inbox.main(list(argv))
     return code, out.getvalue(), err.getvalue()
+
+
+def is_verify_list_cmd(cmd: list[str]) -> bool:
+    return "users" in cmd and "messages" in cmd and "list" in cmd
+
+
+def list_params(cmd: list[str]) -> dict:
+    return json.loads(cmd[cmd.index("--params") + 1])
 
 
 class TestInbox(unittest.TestCase):
@@ -57,14 +65,14 @@ class TestInbox(unittest.TestCase):
                                 {
                                     "id": "s2",
                                     "from": "<raw@example.com>",
-                                    "subject": None,
+                                    "subject": "   ",
                                     "date": "Fri, 20 Nov 2026 03:00:00 +0000",
                                 },
                             ]
                         }
                     ),
                 )
-            return completed(0, "No messages found for query")
+            return completed(0, "", "Using keyring backend: keyring\nNo messages found matching query")
 
         with mock.patch.object(inbox.subprocess, "run", side_effect=fake_run):
             code, out, err = run_cli("fetch", "spam", "promotions")
@@ -91,7 +99,8 @@ class TestInbox(unittest.TestCase):
         self.assertIn("取得上限（100件）に達しているため", out)
         self.assertIn("#all/m0", out)
 
-    def test_fetch_auth_error_exits_1_cleanly(self) -> None:
+    def test_fetch_auth_error_exits_1_and_removes_stale_state(self) -> None:
+        self.state.write_text(json.dumps({"spam": ["stale_id"]}))
         err_json = json.dumps({"error": {"code": 401, "message": "Failed to get token"}})
         with mock.patch.object(inbox.subprocess, "run", return_value=completed(2, err_json)):
             code, _, err = run_cli("fetch", "spam")
@@ -109,16 +118,16 @@ class TestInbox(unittest.TestCase):
 
     def test_apply_normal_and_skips_requery_for_empty_categories(self) -> None:
         self.state.write_text(json.dumps({"spam": ["s1"], "purchases": ["p1", "p2"], "social": []}))
-        triage_queries: list[str] = []
+        verify_calls: list[dict] = []
 
         def fake_run(cmd: list[str], **kwargs) -> subprocess.CompletedProcess[str]:
-            if "+triage" in cmd:
-                q = cmd[cmd.index("--query") + 1]
-                triage_queries.append(q)
-                if q == "in:spam":
-                    return completed(0, "No messages found")
+            if is_verify_list_cmd(cmd):
+                params = list_params(cmd)
+                verify_calls.append(params)
+                if params["q"] == "in:spam":
+                    return completed(0, json.dumps({"resultSizeEstimate": 0}))
                 # One brand-new message arrived during apply
-                return completed(0, json.dumps({"messages": [{"id": "p_new", "date": ""}]}))
+                return completed(0, json.dumps({"messages": [{"id": "p_new"}]}))
             # Write call returning a message body containing the literal word "error" must not false-positive
             return completed(0, json.dumps({"id": "s1", "snippet": 'fixing "error" in logs'}))
 
@@ -126,7 +135,11 @@ class TestInbox(unittest.TestCase):
             code, out, err = run_cli("apply")
 
         self.assertEqual(code, 0, err)
-        self.assertEqual(sorted(triage_queries), ["category:purchases is:unread", "in:spam"])
+        self.assertEqual(sorted(p["q"] for p in verify_calls), ["category:purchases is:unread", "in:spam"])
+        spam_params = next(p for p in verify_calls if p["q"] == "in:spam")
+        purchases_params = next(p for p in verify_calls if p["q"] == "category:purchases is:unread")
+        self.assertIs(spam_params.get("includeSpamTrash"), True)
+        self.assertNotIn("includeSpamTrash", purchases_params)
         self.assertIn("- **迷惑メール削除**: 1件 ✅", out)
         self.assertIn("- **購入アーカイブ**: 2件 ✅（処理中に新着 1件、未処理）", out)
         self.assertIn("- **ソーシャル**: 対象なし", out)
@@ -137,10 +150,10 @@ class TestInbox(unittest.TestCase):
         self.state.write_text(json.dumps({"spam": ["s1", "s2"]}))
 
         def fake_run(cmd: list[str], **kwargs) -> subprocess.CompletedProcess[str]:
-            if "+triage" in cmd:
-                return completed(0, json.dumps({"messages": [{"id": "s2", "date": ""}]}))
+            if is_verify_list_cmd(cmd):
+                return completed(0, json.dumps({"messages": [{"id": "s2"}]}))
             if "s2" in " ".join(cmd):
-                return completed(1, "", "permission denied")
+                return completed(1, "", "Using keyring backend: keyring\npermission failure on message")
             return completed(0, "{}")
 
         with mock.patch.object(inbox.subprocess, "run", side_effect=fake_run):
@@ -149,8 +162,53 @@ class TestInbox(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("1件 ✅ / 失敗 1件 ❌ (s2)", out)
         self.assertIn("## gwsエラー", out)
-        self.assertIn("permission denied", out)
+        self.assertIn("permission failure on message", out)
+        self.assertNotIn("Using keyring backend", out)
         self.assertFalse(self.state.exists())
+
+    def test_apply_paginates_ndjson_verification_and_detects_failures_past_first_page(self) -> None:
+        fetched = [f"m{i}" for i in range(inbox.MAX_FETCH)]
+        self.state.write_text(json.dumps({"promotions": fetched}))
+        page1 = json.dumps({
+            "messages": [{"id": f"new_{i}"} for i in range(100)],
+            "nextPageToken": "tok2",
+        })
+        # Failed ID m99 sits on page 2 along with 20 older unread messages; page 2 also has nextPageToken
+        page2 = json.dumps({
+            "messages": [{"id": "m99"}, *[{"id": f"old_{i}"} for i in range(20)]],
+            "nextPageToken": "tok3",
+        })
+
+        def fake_run(cmd: list[str], **kwargs) -> subprocess.CompletedProcess[str]:
+            if is_verify_list_cmd(cmd):
+                self.assertIn("--page-all", cmd)
+                return completed(0, f"{page1}\n{page2}\n")
+            return completed(1, json.dumps({"error": {"code": 500, "message": "Backend Error"}}))
+
+        with mock.patch.object(inbox.subprocess, "run", side_effect=fake_run):
+            code, out, _ = run_cli("apply")
+
+        self.assertEqual(code, 1)
+        self.assertIn("- **プロモーションアーカイブ**: 99件 ✅ / 失敗 1件 ❌ (m99)（上限外・新着 120件以上、未処理）", out)
+        self.assertIn("## gwsエラー", out)
+
+    def test_apply_stops_immediately_on_first_auth_error_and_preserves_state(self) -> None:
+        self.state.write_text(json.dumps({"spam": ["s1", "s2", "s3"], "promotions": ["m1"]}))
+        calls = 0
+
+        def fake_run(cmd: list[str], **kwargs) -> subprocess.CompletedProcess[str]:
+            nonlocal calls
+            calls += 1
+            return completed(2, json.dumps({"error": {"code": 403, "message": "Request had insufficientPermissions"}}))
+
+        with mock.patch.object(inbox.subprocess, "run", side_effect=fake_run):
+            code, out, err = run_cli("apply")
+
+        self.assertEqual(code, 1)
+        self.assertEqual(calls, 1)
+        self.assertEqual(out, "")
+        self.assertIn("gws auth error", err)
+        self.assertTrue(self.state.exists())
 
     def test_apply_dry_run_preserves_state_and_does_not_call_gws(self) -> None:
         self.state.write_text(json.dumps({"spam": ["s1"], "social": ["c1"]}))
@@ -163,10 +221,15 @@ class TestInbox(unittest.TestCase):
         self.assertIn("DRY batchModify", out)
         self.assertTrue(self.state.exists())
 
-    def test_apply_missing_state_returns_exit_1(self) -> None:
+    def test_apply_missing_or_corrupt_state_returns_exit_1(self) -> None:
         code, _, err = run_cli("apply")
         self.assertEqual(code, 1)
         self.assertIn("state file not found", err)
+
+        self.state.write_text(json.dumps({"spam": "not-a-list"}))
+        code_bad, _, err_bad = run_cli("apply")
+        self.assertEqual(code_bad, 1)
+        self.assertIn("invalid state format", err_bad)
 
     def test_apply_empty_state_does_not_crash(self) -> None:
         self.state.write_text("{}")
@@ -184,7 +247,7 @@ class TestInbox(unittest.TestCase):
         with mock.patch.object(inbox.shutil, "which", return_value="/opt/bin/gws"):
             self.assertEqual(inbox.gws_cmd(["gmail", "+triage"]), ["gws", "gmail", "+triage"])
 
-    def test_malformed_dates_naive_utc_and_angle_bracket_senders(self) -> None:
+    def test_malformed_dates_naive_utc_unquoted_comma_and_angle_bracket_senders(self) -> None:
         msgs = [
             {
                 "id": "m_bad",
@@ -194,7 +257,7 @@ class TestInbox(unittest.TestCase):
             },
             {
                 "id": "m_naive",
-                "from": "plain@example.com",
+                "from": "Acme, Inc. <plain@example.com>",
                 "subject": "Naive UTC",
                 "date": "Fri, 20 Nov 2026 01:00:30",
             },
@@ -212,39 +275,39 @@ class TestInbox(unittest.TestCase):
         # Valid dates sort newest-first (01:00:30 before 01:00:05), and unparseable "Yesterday..." sinks last
         self.assertLess(out.index("m_naive"), out.index("m_earlier_sec"))
         self.assertLess(out.index("m_earlier_sec"), out.index("m_bad"))
-        self.assertIn("| 1 | plain@example.com | Naive UTC | 2026-11-20 10:00 |", out)
+        self.assertIn("| 1 | Acme, Inc. | Naive UTC | 2026-11-20 10:00 |", out)
         self.assertIn("| 3 | <Support> | Bad date | Yesterday \\| Urgent Line |", out)
 
-    def test_apply_subset_categories_and_exclude_ids_without_false_new_count(self) -> None:
-        self.state.write_text(json.dumps({"spam": ["s1"], "purchases": ["p1"], "promotions": ["m1", "m2"]}))
+    def test_apply_subset_categories_and_multi_exclude_ids_without_false_new_count(self) -> None:
+        self.state.write_text(json.dumps({"spam": ["s1"], "purchases": ["p1"], "promotions": ["m1", "m2", "m3"]}))
         calls: list[list[str]] = []
 
         def fake_run(cmd: list[str], **kwargs) -> subprocess.CompletedProcess[str]:
             calls.append(cmd)
-            if "+triage" in cmd:
-                # m2 remains unread because it was intentionally excluded
-                return completed(0, json.dumps({"messages": [{"id": "m2", "date": ""}]}))
+            if is_verify_list_cmd(cmd):
+                # m2 and m3 remain unread because they were intentionally excluded
+                return completed(0, json.dumps({"messages": [{"id": "m2"}, {"id": "m3"}]}))
             return completed(0, "{}")
 
         with mock.patch.object(inbox.subprocess, "run", side_effect=fake_run):
-            code, out, err = run_cli("apply", "promotions", "--exclude", "m2")
+            code, out, err = run_cli("apply", "--exclude", "m2", "m3", "promotions")
 
         self.assertEqual(code, 0, err)
-        self.assertIn("- **プロモーションアーカイブ**: 1件 ✅（除外 1件）", out)
+        self.assertIn("- **プロモーションアーカイブ**: 1件 ✅（除外 2件）", out)
         self.assertNotIn("新着", out)
         self.assertNotIn("迷惑メール", out)
         self.assertNotIn("購入", out)
-        write_cmds = [" ".join(c) for c in calls if "+triage" not in c]
+        write_cmds = [" ".join(c) for c in calls if not is_verify_list_cmd(c)]
         self.assertEqual(len(write_cmds), 1)
         self.assertIn('"ids": ["m1"]', write_cmds[0])
 
     def test_apply_backlog_over_max_fetch_is_not_mislabeled_as_pure_new_mail(self) -> None:
         fetched = [f"m{i}" for i in range(inbox.MAX_FETCH)]
-        remaining_older = [{"id": f"old_{i}", "date": ""} for i in range(50)]
+        remaining_older = [{"id": f"old_{i}"} for i in range(50)]
         self.state.write_text(json.dumps({"promotions": fetched}))
 
         def fake_run(cmd: list[str], **kwargs) -> subprocess.CompletedProcess[str]:
-            if "+triage" in cmd:
+            if is_verify_list_cmd(cmd):
                 return completed(0, json.dumps({"messages": remaining_older}))
             return completed(0, "{}")
 
@@ -254,17 +317,33 @@ class TestInbox(unittest.TestCase):
         self.assertEqual(code, 0, err)
         self.assertIn("- **プロモーションアーカイブ**: 100件 ✅（上限外・新着 50件、未処理）", out)
 
-    def test_apply_rejects_unknown_args_and_unfetched_categories(self) -> None:
-        self.state.write_text(json.dumps({"spam": ["s1"]}))
+    def test_apply_rejects_unknown_args_unfetched_categories_and_unmatched_excludes(self) -> None:
+        self.state.write_text(json.dumps({"spam": ["s1"], "promotions": ["m1"]}))
         code_bad_arg, _, err_bad_arg = run_cli("apply", "--bogus")
         self.assertEqual(code_bad_arg, 2)
         self.assertIn("unknown apply argument", err_bad_arg)
 
+        code_cat_excl, _, err_cat_excl = run_cli("apply", "--exclude", "promotions")
+        self.assertEqual(code_cat_excl, 2)
+        self.assertIn("--exclude requires a message ID", err_cat_excl)
+
         code_unfetched, _, err_unfetched = run_cli("apply", "purchases")
         self.assertEqual(code_unfetched, 1)
         self.assertIn("category not in last fetch state", err_unfetched)
+
+        # Excluding a row number or an ID from a non-targeted category must fail before touching mail
+        with mock.patch.object(inbox.subprocess, "run") as mock_run:
+            code_wrong_id, _, err_wrong_id = run_cli("apply", "promotions", "--exclude", "s1")
+        self.assertEqual(code_wrong_id, 1)
+        self.assertIn("excluded message ID not in target categories", err_wrong_id)
+        mock_run.assert_not_called()
         # State is preserved when rejected before running jobs
         self.assertTrue(self.state.exists())
+
+    def test_help_exits_0(self) -> None:
+        code, out, err = run_cli("--help")
+        self.assertEqual(code, 0, err)
+        self.assertIn("fetch [<cat>...]", out)
 
 
 if __name__ == "__main__":
