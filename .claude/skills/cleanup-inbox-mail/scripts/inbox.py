@@ -5,16 +5,19 @@ fetch [<cat>...]                         Query categories in parallel, print Mar
                                          (JST dates), and save the shown IDs to STATE for `apply`.
 apply [<cat>...] [--exclude <id>...]     Trash spam / archive+mark-read the IDs saved by the last
       [--dry-run]                        fetch (optionally narrowed to categories or excluding IDs),
-                                         re-query to verify, and print the result lines.
+                                         re-query via paginated list to verify, and print results.
 
 Categories: spam purchases social promotions
 """
 from __future__ import annotations
 
 import json
+import os
+import re
 import shutil
 import subprocess
 import sys
+import tempfile
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from email.utils import parseaddr, parsedate_to_datetime
@@ -24,6 +27,9 @@ from typing import Any
 STATE = Path.home() / ".cache" / "cleanup-inbox-mail" / "last.json"
 JST = timezone(timedelta(hours=9))
 MAX_FETCH = 100
+BATCH_MODIFY_LIMIT = 1000
+VERIFY_MAX_RESULTS = 500
+VERIFY_PAGE_LIMIT = 10
 GWS_TIMEOUT_SECONDS = 60
 
 CATS = {
@@ -45,6 +51,18 @@ LABELS = {
 GMAIL_URL = "https://mail.google.com/mail/u/0/#{view}/{id}"
 VIEW = {"spam": "trash"}
 
+AUTH_ERROR_MARKERS = (
+    "failed to get token",
+    "gmail auth failed",
+    "insufficientpermissions",
+    "access_token_scope_insufficient",
+    "invalid_grant",
+    "unauthenticated",
+    "401 unauthorized",
+    "token expired",
+)
+ANGLE_ADDR_RE = re.compile(r"^(.*?)<([^<>]+)>$")
+
 
 class GwsError(Exception):
     """Raised when a `gws` command fails or returns an API error."""
@@ -54,6 +72,35 @@ def gws_cmd(args: list[str]) -> list[str]:
     if shutil.which("gws"):
         return ["gws", *args]
     return ["mise", "exec", "--", "gws", *args]
+
+
+def _clean_stderr(stderr: str) -> str:
+    lines = [
+        line.strip()
+        for line in stderr.splitlines()
+        if line.strip() and not line.lstrip().startswith("Using keyring backend:")
+    ]
+    return " ".join(lines)
+
+
+def _compact_error_output(stdout: str, stderr: str) -> str:
+    parts: list[str] = []
+    out_clean = " ".join(stdout.split())
+    if out_clean:
+        parts.append(out_clean)
+    err_clean = _clean_stderr(stderr)
+    if err_clean:
+        parts.append(err_clean)
+    return " ".join(parts).strip()
+
+
+def is_auth_failure(returncode: int, stdout: str, stderr: str) -> bool:
+    if returncode == 2:
+        return True
+    combined = f"{stdout}\n{stderr}".lower()
+    if any(marker in combined for marker in AUTH_ERROR_MARKERS):
+        return True
+    return "403" in combined and ("permission" in combined or "scope" in combined or "auth" in combined)
 
 
 def triage(query: str) -> list[dict[str, Any]]:
@@ -70,9 +117,9 @@ def triage(query: str) -> list[dict[str, Any]]:
     except OSError as exc:
         raise GwsError(f"gws exec failed ({query}): {exc}") from exc
 
-    # Zero hits: exit 0 + non-JSON "No messages found ...". Auth failure: exit 2 +
-    # parseable {"error": ...} JSON, which .get("messages", []) would turn into a
-    # silent "0 mails" — so check exit code and error key before trusting it.
+    # Zero hits: exit 0 + non-JSON "No messages found ..." (on stderr in gws >=0.22).
+    # Auth failure: exit 2 + parseable {"error": ...} JSON, which .get("messages", [])
+    # would turn into a silent "0 mails" — so check exit code and error key before trusting it.
     # Parse JSON first so a subject containing "No messages found" can't fake 0 hits.
     try:
         data = json.loads(out.stdout)
@@ -83,7 +130,93 @@ def triage(query: str) -> list[dict[str, Any]]:
     if out.returncode != 0 or not isinstance(data, dict) or "error" in data:
         raise GwsError(f"gws error ({query}):\n{out.stdout}{out.stderr}")
     messages = data.get("messages", [])
-    return messages if isinstance(messages, list) else []
+    if not isinstance(messages, list):
+        return []
+    return [m for m in messages if isinstance(m, dict) and isinstance(m.get("id"), str) and m["id"]]
+
+
+def _parse_json_pages(stdout: str) -> list[dict[str, Any]] | None:
+    stripped = stdout.strip()
+    if not stripped:
+        return None
+    try:
+        single = json.loads(stripped)
+    except json.JSONDecodeError:
+        pages: list[dict[str, Any]] = []
+        for line in stripped.splitlines():
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                item = json.loads(line)
+            except json.JSONDecodeError:
+                return None
+            if not isinstance(item, dict):
+                return None
+            pages.append(item)
+        return pages or None
+    return [single] if isinstance(single, dict) else None
+
+
+def list_category_ids(cat: str) -> tuple[set[str], bool]:
+    """List remaining message IDs for `cat` across pages via `users.messages.list`."""
+    query = CATS[cat][1]
+    params: dict[str, Any] = {
+        "userId": "me",
+        "q": query,
+        "maxResults": VERIFY_MAX_RESULTS,
+    }
+    if cat == "spam":
+        params["includeSpamTrash"] = True
+
+    try:
+        out = subprocess.run(
+            gws_cmd([
+                "gmail",
+                "users",
+                "messages",
+                "list",
+                "--params",
+                json.dumps(params),
+                "--page-all",
+                "--page-limit",
+                str(VERIFY_PAGE_LIMIT),
+                "--format",
+                "json",
+            ]),
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            timeout=GWS_TIMEOUT_SECONDS,
+        )
+    except subprocess.TimeoutExpired as exc:
+        raise GwsError(f"gws timeout ({query}): exceeded {GWS_TIMEOUT_SECONDS}s") from exc
+    except OSError as exc:
+        raise GwsError(f"gws exec failed ({query}): {exc}") from exc
+
+    pages = _parse_json_pages(out.stdout)
+    if pages is None and out.returncode == 0 and "No messages found" in out.stdout + out.stderr:
+        return set(), False
+    if out.returncode != 0 or not pages or any("error" in p for p in pages):
+        raise GwsError(f"gws error ({query}):\n{out.stdout}{out.stderr}")
+
+    ids: set[str] = set()
+    for page in pages:
+        msgs = page.get("messages") or []
+        if isinstance(msgs, list):
+            for m in msgs:
+                if isinstance(m, dict) and isinstance(m.get("id"), str) and m["id"]:
+                    ids.add(m["id"])
+    last_token = pages[-1].get("nextPageToken")
+    has_more = isinstance(last_token, str) and bool(last_token)
+    return ids, has_more
+
+
+def list_all_ids(cats: list[str]) -> dict[str, tuple[set[str], bool]]:
+    if not cats:
+        return {}
+    with ThreadPoolExecutor(max_workers=len(cats)) as ex:
+        return dict(zip(cats, ex.map(list_category_ids, cats)))
 
 
 def _parse_datetime(date: str | None) -> datetime | None:
@@ -116,6 +249,16 @@ def sender(raw: str | None) -> str:
     text = (raw or "").strip()
     if not text:
         return ""
+    # Unquoted commas in display names (e.g. `Acme, Inc. <news@example.com>`) make
+    # parseaddr() treat the comma as an address separator and return ('', '').
+    m = ANGLE_ADDR_RE.match(text)
+    if m:
+        prefix = m.group(1).strip().strip('"').strip()
+        addr_part = m.group(2).strip()
+        if prefix:
+            return prefix
+        if addr_part:
+            return addr_part
     name, addr = parseaddr(text)
     cleaned_name = name.strip().strip('"').strip()
     if cleaned_name:
@@ -127,7 +270,7 @@ def sender(raw: str | None) -> str:
 
 def cell(s: str | None) -> str:
     text = s or ""
-    return text.replace("\r\n", " ").replace("\r", " ").replace("\n", " ").replace("|", "\\|")
+    return text.replace("\r\n", " ").replace("\r", " ").replace("\n", " ").replace("|", "\\|").strip()
 
 
 def fetch_all(cats: list[str]) -> dict[str, list[dict[str, Any]]]:
@@ -135,7 +278,14 @@ def fetch_all(cats: list[str]) -> dict[str, list[dict[str, Any]]]:
         return {}
 
     def run(c: str) -> list[dict[str, Any]]:
-        return sorted(triage(CATS[c][1]), key=_sort_key, reverse=True)
+        seen: set[str] = set()
+        unique: list[dict[str, Any]] = []
+        for m in sorted(triage(CATS[c][1]), key=_sort_key, reverse=True):
+            mid = m["id"]
+            if mid not in seen:
+                seen.add(mid)
+                unique.append(m)
+        return unique
 
     with ThreadPoolExecutor(max_workers=len(cats)) as ex:
         return dict(zip(cats, ex.map(run, cats)))
@@ -160,11 +310,25 @@ def table(cat: str, msgs: list[dict[str, Any]]) -> list[str]:
     return rows
 
 
+def save_state(payload: dict[str, list[str]]) -> None:
+    STATE.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    fd, tmp_name = tempfile.mkstemp(dir=STATE.parent, prefix=".last.", suffix=".tmp")
+    tmp_path = Path(tmp_name)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            json.dump(payload, fh)
+        tmp_path.replace(STATE)
+    except BaseException:
+        tmp_path.unlink(missing_ok=True)
+        raise
+
+
 def fetch(cats: list[str]) -> int:
     ordered = [c for c in ORDER if c in cats]
+    # Remove any leftover state from an earlier session so a failed fetch never leaves stale IDs behind.
+    STATE.unlink(missing_ok=True)
     res = fetch_all(ordered)
-    STATE.parent.mkdir(parents=True, exist_ok=True)
-    STATE.write_text(json.dumps({c: [m["id"] for m in res[c]] for c in ordered}), encoding="utf-8")
+    save_state({c: [m["id"] for m in res[c]] for c in ordered})
 
     out: list[str] = []
     if "spam" in ordered:
@@ -189,11 +353,11 @@ def has_json_error(stdout: str) -> bool:
     return isinstance(data, dict) and "error" in data
 
 
-def gws(args: list[str], dry: bool) -> str | None:
-    """Run one write; return an error string, or None on success."""
+def _run_write(args: list[str], dry: bool) -> tuple[str | None, bool]:
+    """Run one write; return (error_string_or_None, is_auth_error)."""
     if dry:
         print("DRY", " ".join(args))
-        return None
+        return None, False
     try:
         out = subprocess.run(
             gws_cmd(["gmail", "users", "messages", *args]),
@@ -203,12 +367,20 @@ def gws(args: list[str], dry: bool) -> str | None:
             timeout=GWS_TIMEOUT_SECONDS,
         )
     except subprocess.TimeoutExpired:
-        return f"{args[0]}: timeout after {GWS_TIMEOUT_SECONDS}s"
+        return f"{args[0]}: timeout after {GWS_TIMEOUT_SECONDS}s", False
     except OSError as exc:
-        return f"{args[0]}: {exc}"
+        return f"{args[0]}: {exc}", False
     if out.returncode != 0 or has_json_error(out.stdout):
-        return f"{args[0]}: {out.stdout.strip()} {out.stderr.strip()}".strip()
-    return None
+        detail = _compact_error_output(out.stdout, out.stderr)
+        err_msg = f"{args[0]}: {detail}".strip() if detail else args[0]
+        return err_msg, is_auth_failure(out.returncode, out.stdout, out.stderr)
+    return None, False
+
+
+def gws(args: list[str], dry: bool) -> str | None:
+    """Run one write; return an error string, or None on success."""
+    err, _ = _run_write(args, dry)
+    return err
 
 
 def load_state() -> dict[str, list[str]]:
@@ -220,7 +392,19 @@ def load_state() -> dict[str, list[str]]:
         raise GwsError(f"failed to read state file {STATE}: {exc}") from exc
     if not isinstance(data, dict):
         raise GwsError(f"invalid state format in {STATE}")
-    return {c: list(ids) for c, ids in data.items() if c in CATS and isinstance(ids, list)}
+    parsed: dict[str, list[str]] = {}
+    for c, ids in data.items():
+        if c not in CATS or not isinstance(ids, list) or any(not isinstance(i, str) or not i.strip() for i in ids):
+            raise GwsError(f"invalid state format in {STATE}")
+        parsed[c] = list(dict.fromkeys(i.strip() for i in ids))
+    return parsed
+
+
+def _split_exclude_value(raw: str) -> list[str]:
+    parts = [p.strip() for p in raw.split(",")]
+    if not parts or any(not p or p.startswith("-") or p in CATS for p in parts):
+        raise ValueError("--exclude requires valid message ID(s), not empty values, flags, or category names")
+    return parts
 
 
 def parse_apply_args(raw_args: list[str]) -> tuple[list[str], set[str], bool]:
@@ -234,15 +418,17 @@ def parse_apply_args(raw_args: list[str]) -> tuple[list[str], set[str], bool]:
             dry = True
             i += 1
         elif arg == "--exclude":
-            if i + 1 >= len(raw_args) or raw_args[i + 1].startswith("-"):
+            if i + 1 >= len(raw_args) or raw_args[i + 1].startswith("-") or raw_args[i + 1] in CATS:
                 raise ValueError("--exclude requires a message ID")
-            excluded.add(raw_args[i + 1])
-            i += 2
+            i += 1
+            while i < len(raw_args) and not raw_args[i].startswith("-") and raw_args[i] not in CATS:
+                excluded.update(_split_exclude_value(raw_args[i]))
+                i += 1
         elif arg.startswith("--exclude="):
             val = arg.partition("=")[2]
             if not val:
                 raise ValueError("--exclude requires a message ID")
-            excluded.add(val)
+            excluded.update(_split_exclude_value(val))
             i += 1
         elif arg in CATS:
             if arg not in cats:
@@ -264,6 +450,15 @@ def apply(selected_cats: list[str] | None = None, excluded_ids: set[str] | None 
     else:
         target_cats = [c for c in ORDER if c in state]
 
+    if excluded:
+        target_pool = {msg_id for c in target_cats for msg_id in state.get(c, [])}
+        unknown_excluded = sorted(excluded - target_pool)
+        if unknown_excluded:
+            raise GwsError(
+                f"excluded message ID not in target categories of last fetch: {unknown_excluded} "
+                "(pass message ID from link URL, not row #)"
+            )
+
     target_ids_by_cat: dict[str, list[str]] = {}
     excluded_count_by_cat: dict[str, int] = {}
     jobs: list[list[str]] = []
@@ -278,24 +473,44 @@ def apply(selected_cats: list[str] | None = None, excluded_ids: set[str] | None 
             for msg_id in ids:
                 jobs.append(["trash", "--params", json.dumps({"userId": "me", "id": msg_id})])
         else:
-            jobs.append([
-                "batchModify",
-                "--params",
-                '{"userId":"me"}',
-                "--json",
-                json.dumps({"ids": ids, "removeLabelIds": ["INBOX", "UNREAD"]}),
-            ])
+            for start in range(0, len(ids), BATCH_MODIFY_LIMIT):
+                chunk = ids[start : start + BATCH_MODIFY_LIMIT]
+                jobs.append([
+                    "batchModify",
+                    "--params",
+                    '{"userId":"me"}',
+                    "--json",
+                    json.dumps({"ids": chunk, "removeLabelIds": ["INBOX", "UNREAD"]}),
+                ])
 
     errors: list[str] = []
     if jobs:
-        with ThreadPoolExecutor(max_workers=min(8, len(jobs))) as ex:
-            errors = [e for e in ex.map(lambda a: gws(a, dry), jobs) if e]
-    if dry:
+        if dry:
+            for job in jobs:
+                _run_write(job, True)
+            return 0
+        # Probe the first job alone so an expired/under-scoped token stops after 1 call
+        # without fanning out or discarding STATE before any mail is modified.
+        first_err, first_is_auth = _run_write(jobs[0], False)
+        if first_err and first_is_auth:
+            raise GwsError(f"gws auth error ({first_err})")
+        if first_err:
+            errors.append(first_err)
+        rest = jobs[1:]
+        if rest:
+            with ThreadPoolExecutor(max_workers=min(8, len(rest))) as ex:
+                errors.extend(e for e in ex.map(lambda a: gws(a, False), rest) if e)
+    elif dry:
         return 0
 
     try:
         active_cats = [c for c in target_cats if target_ids_by_cat.get(c)]
-        after = fetch_all(active_cats)
+        after = list_all_ids(active_cats)
+    except GwsError as exc:
+        if errors:
+            unique_errs = "; ".join(dict.fromkeys(errors))
+            raise GwsError(f"{exc}\nwrite errors before verification failure: {unique_errs}") from exc
+        raise
     finally:
         STATE.unlink(missing_ok=True)
 
@@ -309,8 +524,7 @@ def apply(selected_cats: list[str] | None = None, excluded_ids: set[str] | None 
             suffix = f"（除外 {excl}件）" if excl else ""
             print(f"- **{CATS[c][0]}**: 対象なし{suffix}")
             continue
-        after_msgs = after.get(c, [])
-        now = {m["id"] for m in after_msgs}
+        now, has_more = after.get(c, (set(), False))
         left = [i for i in ids if i in now]
         # Exclude all originally fetched IDs so intentionally excluded messages are not counted as new arrivals.
         unprocessed = len(now - set(orig_ids))
@@ -322,11 +536,11 @@ def apply(selected_cats: list[str] | None = None, excluded_ids: set[str] | None 
         if excl:
             line += f"（除外 {excl}件）"
         if unprocessed:
+            more = "以上" if has_more else ""
             if len(orig_ids) >= MAX_FETCH:
-                more = "以上" if len(after_msgs) >= MAX_FETCH else ""
                 line += f"（上限外・新着 {unprocessed}件{more}、未処理）"
             else:
-                line += f"（処理中に新着 {unprocessed}件、未処理）"
+                line += f"（処理中に新着 {unprocessed}件{more}、未処理）"
         print(line)
 
     if errors:
@@ -340,9 +554,15 @@ def apply(selected_cats: list[str] | None = None, excluded_ids: set[str] | None 
 
 def main(argv: list[str] | None = None) -> int:
     args = sys.argv[1:] if argv is None else argv
+    if args and args[0] in ("-h", "--help"):
+        print((__doc__ or "").strip())
+        return 0
     if not args or args[0] not in ("fetch", "apply"):
-        print(__doc__, file=sys.stderr)
+        print((__doc__ or "").strip(), file=sys.stderr)
         return 2
+    if any(a in ("-h", "--help") for a in args[1:]):
+        print((__doc__ or "").strip())
+        return 0
     try:
         if args[0] == "fetch":
             cats = args[1:] or ORDER
