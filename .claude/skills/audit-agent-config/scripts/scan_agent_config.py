@@ -10,9 +10,10 @@ Usage:
 
 Scans:
   - Global ~/.claude/, ~/.agents/, ~/.codex/, and ~/.gemini/ (if present): instructions, rules, output-styles, skills
-  - Workspace (and repo roots under --extra-root): AGENTS.md, CLAUDE.md, GEMINI.md, CLAUDE.local.md
+  - Workspace (and repo roots under --extra-root): AGENTS.md, CLAUDE.md, GEMINI.md, REVIEW.md, CLAUDE.local.md
     across repo hierarchy, plus .{claude,agents,gemini}/{rules,agent_docs,skills,commands,output-styles}
   - Skill subdirectories: references/*.md (prose + change tracking) and scripts/* (change tracking)
+  - ~/.claude/settings.json and <repo>/.claude/settings*.json for classifier-bypassing allow rules / local allow bloat
   - ~/.claude/projects/*/memory/ for index/contamination hints (delegates cleanup to memory-inventory)
 Skips generated files ("GENERATED FILE") unless --include-generated, and skips third-party / vendored
 skills unless --include-third-party.
@@ -59,6 +60,15 @@ CLAUDE_TOOL_LEAK_RE = re.compile(r"\b(?:AskUserQuestion|WebFetch|TodoWrite)\b|(?
 SCRATCHPAD_LEAK_RE = re.compile(r"\bscratchpad\b|スクラッチパッド", re.I)
 SLASH_ARG_RE = re.compile(r"\$[0-9](?![0-9])")
 MEMORY_LINK_RE = re.compile(r"\]\(([^)#]+\.md)\)")
+LOCAL_ALLOW_BLOAT_THRESHOLD = 15
+RISKY_ALLOW_RE = re.compile(
+    r"^(?:"
+    r"(?:Bash|PowerShell|Edit|Write|NotebookEdit)(?:\(\*{1,2}\))?"
+    r"|Bash\((?:git\s+(?:push|remote|stash|reset|clean|checkout|restore)\b"
+    r"|rm\b|sudo\b|gh\s+(?:pr\s+merge|repo\s+delete)\b|npm\s+publish\b|gem\s+push\b)[^()]*\)"
+    r"|mcp__[^()]+__(?:reply|send|post|delete|remove|publish|deploy)[^()]*"
+    r")$"
+)
 
 
 @dataclass(frozen=True)
@@ -186,6 +196,7 @@ class GitHelper:
                     ":(glob)**/AGENTS.md",
                     ":(glob)**/CLAUDE.md",
                     ":(glob)**/GEMINI.md",
+                    ":(glob)**/REVIEW.md",
                     ":(glob)**/CLAUDE.local.md",
                 ],
                 capture_output=True,
@@ -306,6 +317,66 @@ def check_memory_dir(mem_dir: Path) -> list[str]:
     return signals
 
 
+def check_settings_file(settings_path: Path, is_local: bool = False) -> list[str]:
+    """Inspect a Claude Code settings JSON file for classifier-bypassing allow rules without reading secrets."""
+    if not settings_path.is_file():
+        return []
+    try:
+        obj = json.loads(settings_path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        return ["invalid_json"]
+    if not isinstance(obj, dict):
+        return ["invalid_json"]
+
+    signals: list[str] = []
+    perms = obj.get("permissions")
+    allow = perms.get("allow") if isinstance(perms, dict) else None
+    if isinstance(allow, list):
+        str_rules = [r.strip() for r in allow if isinstance(r, str) and r.strip()]
+        risky = [r for r in str_rules if RISKY_ALLOW_RE.search(r)]
+        if risky:
+            signals.append(f"risky_allow({','.join(risky[:3])})")
+        if is_local and len(str_rules) > LOCAL_ALLOW_BLOAT_THRESHOLD:
+            signals.append(f"local_allow_bloat({len(str_rules)}rules)")
+    return signals
+
+
+def collect_settings_hints(
+    claude_home: Path,
+    workspace: Path | None,
+    extra_roots: list[Path],
+    git_helper: GitHelper,
+) -> list[dict[str, Any]]:
+    """Collect permission hygiene hints across user and scanned repository .claude/settings*.json files."""
+    targets: list[tuple[Path, bool]] = [(claude_home / "settings.json", False)]
+    repo_dirs: list[Path] = []
+    if workspace is not None and workspace.is_dir():
+        ws_root = git_helper.repo_root(workspace)
+        repo_dirs.append(Path(ws_root) if ws_root else workspace)
+    for root in extra_roots:
+        repo_dirs.extend(discover_repo_roots(root))
+    for rdir in repo_dirs:
+        targets.append((rdir / ".claude" / "settings.json", False))
+        targets.append((rdir / ".claude" / "settings.local.json", True))
+
+    seen: set[Path] = set()
+    hints: list[dict[str, Any]] = []
+    for raw_path, is_local in targets:
+        if not raw_path.is_file():
+            continue
+        try:
+            real = raw_path.resolve()
+        except OSError:
+            continue
+        if real in seen:
+            continue
+        seen.add(real)
+        signals = check_settings_file(real, is_local=is_local)
+        if signals:
+            hints.append({"settings_file": str(real), "signals": signals})
+    return hints
+
+
 def discover_repo_roots(root: Path, max_depth: int = 3) -> list[Path]:
     """Find git repo roots (or context-bearing dirs) up to max_depth without walking inside repos."""
     roots: list[Path] = []
@@ -399,6 +470,7 @@ def collect_candidates(
         add_file("rule", resolved_repo / "AGENTS.md")
         add_file("rule", resolved_repo / "CLAUDE.md")
         add_file("rule", resolved_repo / "GEMINI.md")
+        add_file("rule", resolved_repo / "REVIEW.md")
         add_file("local-rule", resolved_repo / "CLAUDE.local.md")
 
         for doc in git_helper.find_hierarchical_docs(resolved_repo):
@@ -674,6 +746,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--codex-home", default=str(Path.home() / ".codex"), help="Override ~/.codex directory")
     parser.add_argument("--gemini-home", default=str(Path.home() / ".gemini"), help="Override ~/.gemini directory")
     parser.add_argument("--no-memory", action="store_true", help="Skip ~/.claude/projects/*/memory/")
+    parser.add_argument("--no-settings", action="store_true", help="Skip .claude/settings*.json permission checks")
     parser.add_argument(
         "--include-third-party",
         action="store_true",
@@ -731,6 +804,16 @@ def main(argv: list[str] | None = None) -> int:
     since_for_scope, mode_label = resolve_since_resolver(args.since, args.all, state_data)
     non_git_roots = [r for r in ([workspace] if workspace else []) + extra_roots if r.is_dir() and not git_helper.repo_root(r)]
     memory_hints = [] if args.no_memory else collect_memory_hints(claude_home)
+    settings_hints = (
+        []
+        if args.no_settings
+        else collect_settings_hints(
+            claude_home=claude_home,
+            workspace=workspace,
+            extra_roots=extra_roots,
+            git_helper=git_helper,
+        )
+    )
 
     results = []
     for cand in candidates:
@@ -759,6 +842,7 @@ def main(argv: list[str] | None = None) -> int:
                     "skipped_third_party": len(skipped_tp),
                     "items": shown,
                     "memory_hints": memory_hints,
+                    "settings_hints": settings_hints,
                 },
                 ensure_ascii=False,
                 indent=2,
@@ -768,7 +852,8 @@ def main(argv: list[str] | None = None) -> int:
 
     print(
         f"SUMMARY: mode={mode_label} scanned={len(results)} changed={changed_count} "
-        f"flagged={flagged_count} skipped_third_party={len(skipped_tp)} memory_hints={len(memory_hints)}"
+        f"flagged={flagged_count} skipped_third_party={len(skipped_tp)} "
+        f"memory_hints={len(memory_hints)} settings_hints={len(settings_hints)}"
     )
     if not shown:
         print("CLEAN: 対象に新規変更・汚染シグナルはありません")
@@ -789,6 +874,8 @@ def main(argv: list[str] | None = None) -> int:
 
     for hint in memory_hints:
         print(f"MEMORY_HINT: {hint['mem_dir']} :: {' | '.join(hint['signals'])} (run memory-inventory)")
+    for shint in settings_hints:
+        print(f"SETTINGS_HINT: {shint['settings_file']} :: {' | '.join(shint['signals'])}")
     return 0
 
 
