@@ -281,6 +281,53 @@ class TestScanAgentConfig(unittest.TestCase):
         self.assertNotEqual(bad_code, 0)
         self.assertIn("invalid --since", bad_err)
 
+    def test_settings_hints_and_review_md_discovery(self) -> None:
+        ws = self.base / "ws_settings"
+        (ws / ".claude").mkdir(parents=True)
+        (ws / "REVIEW.md").write_text("# Review instructions\nUse `WebFetch`.\n", encoding="utf-8")
+
+        # User settings with classifier-bypassing allow rules
+        (self.claude_home / "settings.json").write_text(
+            json.dumps(
+                {
+                    "permissions": {
+                        "allow": [
+                            "Bash(git add:*)",
+                            "Bash(git push:*)",
+                            "Edit(**)",
+                            "mcp__plugin_discord_discord__reply",
+                        ]
+                    }
+                }
+            ),
+            encoding="utf-8",
+        )
+        # Local repo settings with legacy allow-rule bloat (>15 rules)
+        (ws / ".claude" / "settings.local.json").write_text(
+            json.dumps({"permissions": {"allow": [f"Bash(echo {i}:*)" for i in range(18)]}}),
+            encoding="utf-8",
+        )
+
+        code, out, err = run_scan("--workspace", str(ws), "--json", *self._base_flags())
+        self.assertEqual(code, 0, err)
+        data = json.loads(out)
+
+        by_name = {Path(item["path"]).name: item for item in data["items"]}
+        self.assertIn("REVIEW.md", by_name)
+        self.assertIn("tool_leak(1)", by_name["REVIEW.md"]["signals"])
+
+        shints = {Path(h["settings_file"]).name: h["signals"] for h in data["settings_hints"]}
+        self.assertEqual(
+            shints["settings.json"],
+            ["risky_allow(Bash(git push:*),Edit(**),mcp__plugin_discord_discord__reply)"],
+        )
+        self.assertEqual(shints["settings.local.json"], ["local_allow_bloat(18rules)"])
+
+        # --no-settings suppresses SETTINGS_HINT lines
+        code2, text_out, _ = run_scan("--workspace", str(ws), "--since", "2099-01-01", "--no-settings", *self._base_flags())
+        self.assertEqual(code2, 0)
+        self.assertNotIn("SETTINGS_HINT:", text_out)
+
 
 class TestSkillInventory(unittest.TestCase):
     def setUp(self) -> None:
