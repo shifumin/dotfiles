@@ -28,9 +28,6 @@
       "Bash(git pull:*)",
       "Bash(mdfind:*)",
       "Bash(mkdir:*)",
-      "Bash(mv:*)",
-      "Bash(playwright-cli:*)",
-      "WebFetch(domain:*)",
       "WebSearch"
     ],
     "deny": [
