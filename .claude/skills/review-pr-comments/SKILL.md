@@ -1,6 +1,6 @@
 ---
 name: review-pr-comments
-description: "PRレビューコメント・レビュー本文の指摘を精査し修正要否と方針を提案、承認後に返信・botのresolveまで行う（レビュアー側の対応確認も可）。「レビューコメント対応」「PRコメント対応」「未解決の指摘を精査」「must/imo/askを判定」「指摘が直ったか確認」「CodeRabbit対応の妥当性」等で使用。対象外: PRレビュー（reviewing-pr）、文面作成のみ（draft-github-comment）、マージ前点検（check-pr-readiness）。"
+description: "PRレビューコメント・レビュー本文の指摘を精査し修正要否と方針を提案、承認後に返信・botのresolveまで行う（レビュアー側の対応確認も可）。「レビューコメント対応」「PRコメント対応」「未解決の指摘を精査」「must/imo/askを判定」「指摘が直ったか確認」「CodeRabbit対応の妥当性」等で使用。対象外: PRレビュー、文面作成のみ（draft-github-comment）、マージ前点検（check-pr-readiness）。"
 ---
 
 # PR レビューコメント対応
@@ -104,4 +104,4 @@ gh pr diff <number> --repo <owner>/<repo>
 ## エラー処理・使い分け
 
 - PR 未発見・アクセス権エラー時は URL 形式と `gh auth status` を案内する
-- PR 自体のコードレビューは `reviewing-pr`、対応方針が決まっているコメント・返信の作成は `draft-github-comment`、マージ前の全観点点検は `check-pr-readiness` を使う
+- 対応方針が決まっているコメント・返信の作成は `draft-github-comment`、マージ前の全観点点検は `check-pr-readiness` を使う

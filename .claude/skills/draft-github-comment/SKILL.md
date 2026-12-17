@@ -1,6 +1,6 @@
 ---
 name: draft-github-comment
-description: "GitHub の PR/Issue コメント・返信（レビュー指摘・レビュー本文指摘への返信、Approve/動作確認、質問回答）を本人の過去コメント文体に合わせて作成し、依頼時は承認後に投稿する。「このコメントに返して」「PRにコメントして」「返信の下書きを見せて」等で使用。対象外: 対応要否判断・resolve（review-pr-comments）、PR レビュー（reviewing-pr）、Slack 投稿（draft-slack-message）。"
+description: "GitHub の PR/Issue コメント・返信（レビュー指摘・レビュー本文指摘への返信、Approve/動作確認、質問回答）を本人の過去コメント文体に合わせて作成し、依頼時は承認後に投稿する。「このコメントに返して」「PRにコメントして」「返信の下書きを見せて」等で使用。対象外: 対応要否判断・resolve（review-pr-comments）、PR レビュー、Slack 投稿（draft-slack-message）。"
 ---
 
 # GitHub コメントの作成

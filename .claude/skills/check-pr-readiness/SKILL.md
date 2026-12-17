@@ -1,6 +1,6 @@
 ---
 name: check-pr-readiness
-description: "PR のマージ前残タスク（コンフリクト・未解決スレッド・レビュー本文・bot レビュー・必須チェック・ラベル・approve）を全観点 1 パスで点検し表で返す。「このPRでやること残ってない？」「マージできる状態？」「マージを防いでいるものは？」「残タスク確認」等、PR の完了確認では必ず使う。対象外: 指摘対応（review-pr-comments）、コードレビュー（reviewing-pr）、ライブラリ更新PR（review-library-update）。"
+description: "PR のマージ前残タスク（コンフリクト・未解決スレッド・レビュー本文・bot レビュー・必須チェック・ラベル・approve）を全観点 1 パスで点検し表で返す。「このPRでやること残ってない？」「マージできる状態？」「マージを防いでいるものは？」「残タスク確認」等、PR の完了確認では必ず使う。対象外: 指摘対応（review-pr-comments）、コードレビュー、ライブラリ更新PR（review-library-update）。"
 ---
 
 # PR マージ前の残タスク点検

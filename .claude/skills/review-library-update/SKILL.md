@@ -1,6 +1,6 @@
 ---
 name: review-library-update
-description: "ライブラリアップデートPR（Renovate/Dependabot/手動bump、gem/npm/Actions/Docker/ランタイム）の破壊的変更・脆弱性・サプライチェーン・CIを精査しマージ可否を判断する。「ライブラリ更新レビュー」「renovate」「dependabot」「bump PR」等で使用。対象外: 一般のPRレビュー（reviewing-pr）、指摘対応（review-pr-comments）、マージ前点検（check-pr-readiness）。"
+description: "ライブラリアップデートPR（Renovate/Dependabot/手動bump、gem/npm/Actions/Docker/ランタイム）の破壊的変更・脆弱性・サプライチェーン・CIを精査しマージ可否を判断する。「ライブラリ更新レビュー」「renovate」「dependabot」「bump PR」等で使用。対象外: 一般のPRレビュー、指摘対応（review-pr-comments）、マージ前点検（check-pr-readiness）。"
 ---
 
 # ライブラリアップデート PR レビュー
@@ -21,7 +21,7 @@ gh pr checks <number> --repo <owner>/<repo>
 ```
 
 - PR 未発見 / アクセス権エラー時は URL 形式と `gh auth status` を案内して終了する
-- 依存・ランタイム更新を含まない一般のコード変更 PR なら `reviewing-pr` を案内する
+- 依存・ランタイム更新を含まない一般のコード変更 PR なら対象外と伝えて終了する
 
 ## 2. 更新対象と推移的依存の特定
 
