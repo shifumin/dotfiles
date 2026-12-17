@@ -11,6 +11,6 @@
 
 ## Generated Files & Hygiene
 
-- After editing `.agents/AGENTS.md` or `.claude/output-styles/emma.md`, run `.codex/build-agents.sh` (verify with `--check`) so `.codex/AGENTS.md` and `.gemini/config/GEMINI.md` stay in sync.
-- Validate custom skill frontmatter with `mise exec -- ./scripts/validate-skill-frontmatter.sh` after editing `SKILL.md` files.
+- After editing `.agents/AGENTS.md` or `.claude/output-styles/emma.md`, run `.codex/build-agents.sh` so `.codex/AGENTS.md` and `.gemini/config/GEMINI.md` stay in sync.
+- Run `./scripts/check.sh` (covers generated-file drift, `SKILL.md` frontmatter and `$0`–`$9` checks, JSON/shell/Python syntax, and unit tests; also run in CI) before committing changes to agent configs, hooks, or skills.
 - Keep runtime/cache files out of `.claude/` (only managed files belong in `claude_links`).
