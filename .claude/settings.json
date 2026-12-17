@@ -5,6 +5,17 @@
     "sessionUrl": false
   },
   "sandbox": {
+    "enabled": true,
+    "autoAllowBashIfSandboxed": true,
+    "failIfUnavailable": true,
+    "credentials": {
+      "envVars": [
+        { "name": "CLOUDFLARE_API_TOKEN", "mode": "deny" },
+        { "name": "CLOUDFLARE_BR_API_TOKEN", "mode": "deny" },
+        { "name": "NPM_TOKEN", "mode": "deny" },
+        { "name": "XAI_API_KEY", "mode": "deny" }
+      ]
+    },
     "network": {
       "allowUnixSockets": ["~/.config/herdr/herdr.sock"]
     }
@@ -16,31 +27,47 @@
       "Bash(git add:*)",
       "Bash(git commit:*)",
       "Bash(git pull:*)",
-      "Bash(git push:*)",
-      "Bash(git remote:*)",
-      "Bash(git stash:*)",
       "Bash(mdfind:*)",
       "Bash(mkdir:*)",
       "Bash(mv:*)",
       "Bash(playwright-cli:*)",
-      "Edit(**)",
       "WebFetch(domain:*)",
-      "WebSearch",
-      "mcp__plugin_discord_discord__reply"
+      "WebSearch"
     ],
     "deny": [
       "Bash(chmod 777 /*)",
       "Bash(chown root:*)",
+      "Bash(gem push *)",
+      "Bash(gh pr merge *)",
+      "Bash(gh repo delete *)",
+      "Bash(git checkout -- *)",
+      "Bash(git clean *)",
       "Bash(git push --force *)",
       "Bash(git push --force-with-lease *)",
       "Bash(git push -f *)",
+      "Bash(git reset --hard*)",
+      "Bash(git restore *)",
+      "Bash(git stash clear*)",
+      "Bash(git stash drop*)",
+      "Bash(npm publish *)",
       "Bash(rm -rf .git)",
       "Bash(sudo chmod 777:*)",
       "Bash(sudo chown:*)",
       "Bash(sudo rm:*)",
       "Bash(sudo su*)",
-      "Edit(~/.ssh/*_rsa)",
-      "Edit(~/.ssh/id_*)"
+      "Edit(~/.aws/**)",
+      "Edit(~/.gnupg/**)",
+      "Edit(~/.ssh/**)",
+      "Read(.env)",
+      "Read(.env.*.local)",
+      "Read(.env.local)",
+      "Read(.env.production*)",
+      "Read(.env.staging*)",
+      "Read(~/.aws/**)",
+      "Read(~/.gnupg/**)",
+      "Read(~/.netrc)",
+      "Read(~/.pgpass)",
+      "Read(~/.ssh/**)"
     ],
     "defaultMode": "auto"
   },
@@ -58,6 +85,11 @@
           {
             "type": "command",
             "command": "~/.claude/hooks/mise-exec-guard.sh",
+            "timeout": 5
+          },
+          {
+            "type": "command",
+            "command": "~/.claude/hooks/git-guard.sh",
             "timeout": 5
           }
         ]
