@@ -91,6 +91,7 @@ The file does not hold custom commands, quicklinks, or snippets. Move those with
 ### Other
 
 - `.default-npm-packages` - Default npm packages
+- `scripts/check.sh` - Unified repository verification suite (generated-file drift, JSON/YAML/shell/Python validation, and unit tests; run in GitHub Actions)
 - `scripts/exclude-from-time-machine.sh` - Excludes AI tool caches and runtime data from Time Machine (run by `setup.sh`; macOS only). Keeps conversation history and hand-written config such as `~/.claude/projects` and `~/.codex/sessions`, skips symlinks
 - `.local/bin/cf-md` - `cf-md <URL>` prints a page as Markdown via `cf browser-run quick-action markdown` (needs the `cf` npm package; credentials from `CLOUDFLARE_BR_*` env or `~/.config/cf-md/env`). To keep them in 1Password, write the env file once with `op inject`.
 
