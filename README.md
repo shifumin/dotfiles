@@ -46,8 +46,6 @@ cd dotfiles
 ### Terminal
 
 - `.config/ghostty/` - Ghostty terminal configuration
-- `.tmux.conf` - tmux configuration
-- `.tmuxinator/` - tmuxinator project configs
 - `.tigrc` - tig configuration
 
 ### Ruby
