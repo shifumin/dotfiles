@@ -1,6 +1,6 @@
 ---
 name: resume-session
-description: "過去の Claude Code / Codex / T3 Code セッションを PR番号・チケットキー・キーワードで検索し、Herdr 内は分割ペインで再開、T3 Code 内はスレッドリンクを提示する（外部は再開コマンド案内）。「〇〇をやっていたセッションある？」「前のセッションに戻りたい」「横で開き直して」「resume-session」等で使用。対象外: 引き継ぎ（session-handoff）、振り返り（review-sessions）。"
+description: "過去の Claude Code / Codex / T3 Code セッションを PR番号・チケットキー・キーワードで検索し、Herdr / Rex 内は分割ペインで再開、T3 Code 内はスレッドリンクを提示する（外部は再開コマンド案内）。「〇〇をやっていたセッションある？」「前のセッションに戻りたい」「横で開き直して」「resume-session」等で使用。対象外: 引き継ぎ（session-handoff）、振り返り（review-sessions）。"
 ---
 
 # 過去セッションを探して再開する
@@ -11,7 +11,7 @@ PR 番号やチケットキー（`PROJ-123`）など識別性の高い語を優�
 
 ## 2. 環境に応じて検索・再開する
 
-`t3_thread_search`（t3-code MCP）が使える環境では **T3 Code** を優先し、それ以外は **CLI 検索（Herdr / 外部）** を使う。
+`t3_thread_search`（t3-code MCP）が使える環境では **T3 Code** を優先し、それ以外は **CLI 検索（Herdr / Rex / 外部）** を使う。
 
 ### T3 Code 内
 
@@ -23,7 +23,7 @@ PR 番号やチケットキー（`PROJ-123`）など識別性の高い語を優�
    - 拮抗していれば上位 3〜5 件を `link`（と一致元、タイトルだけで判別しにくい候補だけ `t3_thread_read` で確認した要点）で示して選んでもらう
 3. 既定では `t3_thread_send` を呼ばない（勝手にターンを走らせない）。ユーザーからそのスレッドへメッセージを送って続行する明示依頼があったときだけ使う
 
-### CLI 検索（Herdr 内・その他・T3 Code のフォールバック）
+### CLI 検索（Herdr / Rex 内・その他・T3 Code のフォールバック）
 
 1. 検索する（サンドボックス内で動く。ハイフン始まりの語は `--` の後ろに置く）:
    ```bash
@@ -46,7 +46,13 @@ PR 番号やチケットキー（`PROJ-123`）など識別性の高い語を優�
      - 向き指定があれば `--direction right|down`、フォーカス維持の希望があれば `--no-focus` を付ける（既定は横長なら右・縦長なら下、新ペインへフォーカス移動）
      - 出力はパイプで切らない（最終行の `pane=... agent=...` が要約）
      - 成功時は画面末尾で再開を確認し、ツール・セッション ID・pane ID・エージェント名と何をしていたセッションかを 1〜2 文で報告する。起動失敗や画面エラー時は、開いたペインを勝手に閉じず pane ID・エラー内容・画面末尾を報告する
-   - Herdr 外（T3 Code からのフォールバック含む）では開かず、再開コマンド（`claude --resume <id>` / `codex resume <id>`。`cwd` が違えば `cd '<cwd>' && ` を前に付ける）を伝える
+   - それ以外で `test -n "${REX_BLOCK:-}"` が成り立てば実行する（Rex 内で Herdr を動かしている場合は上の Herdr を優先）。まずサンドボックス内で実行し、`operation not permitted` やソケット接続エラーで落ちたときだけサンドボックス外で再実行する:
+     ```bash
+     ~/.claude/skills/resume-session/scripts/open-in-rex.sh --tool <claude|codex> --id <id> --cwd <検索結果の cwd>
+     ```
+     - `--direction right|down`・`--no-focus` の扱いは上と同じ。出力はパイプで切らない（最終行の `block=...` が要約）
+     - 成功時は画面末尾で再開を確認し、ツール・セッション ID・ブロック ID と何をしていたセッションかを 1〜2 文で報告する。起動失敗や画面エラー時は、開いたブロックを勝手に閉じずブロック ID・エラー内容・画面末尾を報告する
+   - どちらでもない場合（T3 Code からのフォールバック含む）は開かず、再開コマンド（`claude --resume <id>` / `codex resume <id>`。`cwd` が違えば `cd '<cwd>' && ` を前に付ける）を伝える
 
 ## 注意
 
