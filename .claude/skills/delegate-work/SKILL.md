@@ -1,6 +1,6 @@
 ---
 name: delegate-work
-description: "方針を決めた作業を別エージェント（既定は Codex）へ依頼文で任せ（Herdr は新ペイン、T3 Code は別スレッド）、担当先への追加依頼や状況把握も担う。「これ任せて」「Codex に任せて」「別ペイン/別スレッドでやらせて」「担当スレッドに追加で頼んで」「任せた作業どうなってる？」等で使用。対象外: 次セッション引き継ぎ（session-handoff）、過去セッション再開（resume-session）。"
+description: "方針を決めた作業を別エージェント（既定は Codex）へ依頼文で任せ（Herdr / Rex は新ペイン、T3 Code は別スレッド）、担当先への追加依頼や状況把握も担う。「これ任せて」「Codex に任せて」「別ペイン/別スレッドでやらせて」「担当スレッドに追加で頼んで」「任せた作業どうなってる？」等で使用。対象外: 次セッション引き継ぎ（session-handoff）、過去セッション再開（resume-session）。"
 ---
 
 # 作業を別エージェントに任せる
@@ -13,8 +13,9 @@ description: "方針を決めた作業を別エージェント（既定は Codex
 
 - **T3 Code**: `t3-code` MCP（`orchestrator_capabilities` 等）が使える、または環境変数 `T3_ACP_MCP_NODE` / `CLAUDE_CODE_ENTRYPOINT=t3-code` がある → `references/t3-code.md`
 - **Herdr**: `HERDR_ENV=1` → `references/herdr.md`
-- 両方満たすときは T3 Code を使い、「ペイン」「Herdr」と明示されたときだけ Herdr を使う
-- どちらでもなければ、このスキルは Herdr または T3 Code 内専用である旨を伝えて止める
+- **Rex**: `REX_BLOCK` が空でない → `references/rex.md`
+- 複数満たすときは **T3 Code → Herdr → Rex** の優先順で使う（Rex 内で Herdr を動かしているときは Herdr。ただし「Herdr」「Rex」と明示されたときは指定先、T3 Code 内で「ペイン」と明示されたときは利用可能な Herdr → Rex の順で使う）
+- どれでもなければ、このスキルは Herdr・Rex・T3 Code 内専用である旨を伝えて止める
 
 ## 手順（新規委譲・既存の担当先への追加依頼）
 
@@ -42,7 +43,7 @@ brief_dir=$(mktemp -d "${tmp%/}/delegate-XXXXXX")
 作業ツリー: <絶対パス、または「起動時の作業ディレクトリ」（ブランチ・チェックアウトは勝手に切り替えない）>
 
 ## 作業環境
-<従うスキル・規約、コマンドの実行方法（Herdr で子自身に新規 worktree を作らせる場合のみその手順）>
+<従うスキル・規約、コマンドの実行方法（Herdr / Rex で子自身に新規 worktree を作らせる場合のみその手順）>
 
 ## やること（決定済み）
 1. **<項目>**: <場所（file:line と関数名または引用行）>。<変更内容と判断の根拠>。<追加・更新するテスト>
