@@ -16,14 +16,14 @@
 ```
 
 - 省略時の既定: `--name` は依頼ファイル名から拡張子を除いて正規化したブロックラベル、`--kind` は `codex`（追加引数に承認・サンドボックス指定がなければ `--approve-for-me` を自動付与）、`--cwd` は `$PWD`、`--direction` は `right`（呼び出し元にフォーカス維持。ユーザーが「別タブで」と言ったときは `tab` で同じセッションに新しいタブを開く）。初期プロンプトは起動引数（`codex` は位置引数、`claude` は `--` の後、`agy` は `-i`）で渡される
-- 出力はパイプで切らず、最終行の要約（`block=... label=... kind=... cwd=... direction=... status=... file=...`）から `block=`（フル ID）と `label=` を控える（以降の `rex` コマンドにはラベル重複を避けるためフル ID の `<block>` を渡す）。`status=started` でも出力の画面末尾（または `rex block call -b <block> program_status`）にフォルダ・フックの信頼確認や承認待ち（`state: "blocked"`）が出ていれば、報告時にそのペインでの確認を案内する
+- 出力はパイプで切らず、最終行の要約（`block=... window=... label=... kind=... cwd=... direction=... status=... file=...`）から `block=`（フル ID）・`window=`・`label=`・`direction=` を控える（以降の `rex` コマンドにはラベル重複を避けるためフル ID の `<block>` を渡す）。`status=started` でも出力の画面末尾（または `rex block call -b <block> program_status`）にフォルダ・フックの信頼確認や承認待ち（`state: "blocked"`）が出ていれば、報告時にそのペインでの確認を案内する
 - 別ブランチの既存 worktree 等で作業させる場合は `--cwd` にそのディレクトリを渡す（Codex の `workspace-write` 対象を実作業ツリーと一致させるため）。現チェックアウトは切り替えさせず、新規 worktree が要る場合のみ依頼文でリポジトリの手順に従わせる
 - 非ゼロ終了時は開いたブロックを勝手に閉じず、次で対処する:
   - 要約行がない: エラー出力で原因を確かめ、`rex block ls --short=false --json` で意図しないブロックが残っていないか確認する
   - `status=start_failed`: ブロックは作成済みだが起動直後にプロセスが終了している。出力された画面末尾（なければ `rex capture -b <block> --trim | tail -n 30`）でエラーを確認し、ユーザーに確認してから進める
   - `status=started` で非ゼロ終了（画面取得失敗等）: 初期プロンプト付きでプロセスは起動済みのため再実行せず、`rex block call -b <block> process` と `rex capture -b <block> --trim | tail -n 40` で状態と承認ダイアログの有無を確認する
 
-報告する起動先は `block`（ブロック ID）・`label`・`direction`。
+報告する起動先は `block`（ブロック ID）・`window`（タブ）・`label`・`direction`。
 
 ## 既存の担当先への追加依頼
 
@@ -47,7 +47,10 @@
 
 終了通知が届いたら、出力の `STATE=`（と最後の `program_status` の `TITLE=`・`MSG=`）に応じて次を行う:
 
-- `done` / `idle`: `rex capture -b "<block>" --trim --unwrap | tail -n 120`（フルスクリーン TUI で整形が崩れる場合は `--unwrap` なし）で完了報告を読み、項目ごとの対応状況を報告する。子がファイルを変更していれば差分レビューに進む
+- `done` / `idle`: `rex capture -b "<block>" --trim --unwrap | tail -n 120`（フルスクリーン TUI で整形が崩れる場合は `--unwrap` なし）で完了報告を読み、項目ごとの対応状況を報告する。子がファイルを変更していれば差分レビューに進む。読み終えたら委譲で開いたものを閉じ、閉じたことと「追加指示が要れば `resume-session` で開き直せる」ことを報告に添える:
+  - `direction=tab` で `rex block ls -w "<window>" -q --short=false` が `<block>` だけなら `rex window close "<window>"`（`window=unknown` なら `rex block inspect "<block>" --json` の `.block.window_id` を使う）
+  - それ以外（分割ペイン、またはタブに他のブロックがある）は `rex block close "<block>"`
+  - 閉じるのはこの分岐だけ。`blocked`・`gone`・`error`・`timeout` のときと、自分の `$REX_BLOCK` を含むタブや委譲で開いていないブロックは閉じない
 - `blocked`: 承認や質問で止まっているため、`rex capture -b "<block>" --trim | tail -n 40` で画面末尾を確認し、ユーザーにそのペインでの返事をお願いする（返事後に再開したら再度見張りを仕掛ける）
 - `gone` / `error` / `timeout`: ブロックが残っていれば `rex block call -b "<block>" process` と `rex capture -b "<block>" --trim | tail -n 60` で画面・終了状態を確かめ（既に閉じていれば `TITLE=`・`MSG=` と作業ツリーの状態を手がかりにし）、ユーザーに報告する
 
