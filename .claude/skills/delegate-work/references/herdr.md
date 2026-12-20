@@ -1,6 +1,6 @@
 # Herdr
 
-`herdr` コマンドはまずサンドボックス内で実行し（Claude Code は `settings.json` でソケット許可済み）、`PermissionDenied` または `Operation not permitted` で落ちたときだけサンドボックス外で再実行する（`launch-herdr.sh` の出力に `pane=` があればペインは作成済みのため再実行しない）。CLI の詳細は `herdr` skill と `herdr --help` に従う。
+`herdr` コマンド（`launch-herdr.sh`・`watch-herdr.sh` を含む）はまずサンドボックス内で実行し（Claude Code は `settings.json` でソケット許可済み）、`PermissionDenied` または `Operation not permitted` で落ちたときだけサンドボックス外で再実行する（`launch-herdr.sh` の出力に `pane=` があればペインは作成済みのため再実行しない）。CLI の詳細は `herdr` skill と `herdr --help` に従う。
 
 ## 起動
 
@@ -30,9 +30,19 @@
 - `idle` または `done` なら、先に `herdr agent read <agent> --source recent-unwrapped --lines 60` でユーザーとの直接やりとりを確認し、差分の依頼文ファイルを書き出して `herdr agent prompt <agent> "次のファイルの追加依頼を読んで、すべて実行してください: <絶対パス>（最後に日本語で報告してください）" --wait --until working --until blocked --timeout 15000` で送る（非ゼロ終了や `blocked` 時の対処は起動時と同じ）
 - `working` または `blocked` なら同一ファイルの競合や `agent_blocked` を避けるため新ペインも送信もせず、現在の状態をユーザーに伝えて判断を仰ぐ
 
-## 完了後
+## 見張りの終了通知が来たら
 
-完了は通知されない。ユーザーから完了を伝えられたら `herdr agent read <agent> --source recent-unwrapped --lines 120`（空なら `--source visible`）で完了報告を読み、項目ごとの対応状況を報告する。子がファイルを変更していれば差分レビューに進む。
+起動直後と追加依頼の送信直後に、次を Bash の `run_in_background: true` で実行して見張る（自分の `$HERDR_PANE_ID` は渡さない）:
+
+```bash
+~/.claude/skills/delegate-work/scripts/watch-herdr.sh "<agent>"
+```
+
+終了通知が届いたら、出力の `STATE=`（と `TITLE=`・`MSG=`）に応じて次を行う:
+
+- `done` / `idle`: `herdr agent read "<agent>" --source recent-unwrapped --lines 120`（空なら `--source visible`）で完了報告を読み、項目ごとの対応状況を報告する。子がファイルを変更していれば差分レビューに進む
+- `blocked`: 承認や質問で止まっているため、`herdr agent read "<agent>" --source visible --lines 40` で画面を確認し、ユーザーにそのペインでの返事をお願いする（返事後に再開したら再度見張りを仕掛ける）
+- `gone` / `error` / `timeout`: エージェントが生存中なら `herdr agent get "<agent>"` と `herdr agent read "<agent>" --source visible --lines 60`、終了してペインだけ残っていれば `herdr pane read "<pane>" --source recent-unwrapped --lines 60` で画面を確かめ、ユーザーに報告する
 
 ## 状況の確認
 
