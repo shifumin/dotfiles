@@ -4,22 +4,6 @@
     "pr": "",
     "sessionUrl": false
   },
-  "sandbox": {
-    "enabled": true,
-    "failIfUnavailable": true,
-    "excludedCommands": ["git push *", "git pull *", "git fetch *"],
-    "credentials": {
-      "envVars": [
-        { "name": "CLOUDFLARE_API_TOKEN", "mode": "deny" },
-        { "name": "CLOUDFLARE_BR_API_TOKEN", "mode": "deny" },
-        { "name": "NPM_TOKEN", "mode": "deny" },
-        { "name": "XAI_API_KEY", "mode": "deny" }
-      ]
-    },
-    "network": {
-      "allowUnixSockets": ["~/.config/herdr/herdr.sock"]
-    }
-  },
   "permissions": {
     "allow": [
       "Bash(chmod +x:*)",
@@ -143,6 +127,40 @@
   },
   "outputStyle": "emma",
   "language": "japanese",
+  "sandbox": {
+    "enabled": true,
+    "failIfUnavailable": true,
+    "network": {
+      "allowUnixSockets": [
+        "~/.config/herdr/herdr.sock"
+      ]
+    },
+    "credentials": {
+      "envVars": [
+        {
+          "name": "CLOUDFLARE_API_TOKEN",
+          "mode": "deny"
+        },
+        {
+          "name": "CLOUDFLARE_BR_API_TOKEN",
+          "mode": "deny"
+        },
+        {
+          "name": "NPM_TOKEN",
+          "mode": "deny"
+        },
+        {
+          "name": "XAI_API_KEY",
+          "mode": "deny"
+        }
+      ]
+    },
+    "excludedCommands": [
+      "git push *",
+      "git pull *",
+      "git fetch *"
+    ]
+  },
   "tui": "fullscreen",
   "skipWorkflowUsageWarning": true,
   "preferredNotifChannel": "terminal_bell",
