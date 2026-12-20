@@ -227,6 +227,9 @@ if [[ -z "$block" ]]; then
   printf 'Failed to parse block_id from rex %s:\n%s\n' "${rex_args[0]}" "$split_out" >&2
   exit 1
 fi
+# Window (tab) holding the new block, so the caller can close the tab when the work is done.
+window=$(rex block inspect "$block" --json 2>/dev/null | jq -r '.block.window_id // empty' 2>/dev/null || true)
+window="${window:-unknown}"
 
 # Report why the block's command is no longer running, or nothing while it still runs.
 startup_error() {
@@ -264,11 +267,11 @@ if (( ! started )); then
   if cap_out=$(rex capture -b "$block" --trim 2>/dev/null) && [[ -n "$cap_out" ]]; then
     printf '%s\n' "$cap_out" | tail -n 20
   fi
-  echo "block=$block label=$label kind=$kind cwd=$cwd direction=$direction status=start_failed file=$brief_abs"
+  echo "block=$block window=$window label=$label kind=$kind cwd=$cwd direction=$direction status=start_failed file=$brief_abs"
   exit 1
 fi
 
-summary="block=$block label=$label kind=$kind cwd=$cwd direction=$direction status=started file=$brief_abs"
+summary="block=$block window=$window label=$label kind=$kind cwd=$cwd direction=$direction status=started file=$brief_abs"
 
 if cap_out=$(rex capture -b "$block" --trim 2>&1); then
   if [[ -n "$cap_out" ]]; then
