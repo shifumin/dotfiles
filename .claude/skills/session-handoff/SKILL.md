@@ -1,6 +1,6 @@
 ---
 name: session-handoff
-description: 現在のセッションを次のセッション向けの引き継ぎとしてチャットへ出力し、`~/.claude/handoffs/` にも書き出す。Herdr または T3 Code 内では次セッションを自動起動する。開発に限らず調査・分析・コーチングでも使う。「引き継ぎをまとめて」「引き継ぎ内容をまとめて」「次のセッションに移りたい」「別セッションで続きをやりたい」「session-handoff」などの明示依頼時のみ使用し、自発的には起動しない。
+description: 現在のセッションを次のセッション向けの引き継ぎとしてチャットへ出力し、`~/.claude/handoffs/` にも書き出す。Herdr・Rex・T3 Code 内では次セッションを自動起動する。開発に限らず調査・分析・コーチングでも使う。「引き継ぎをまとめて」「引き継ぎ内容をまとめて」「次のセッションに移りたい」「別セッションで続きをやりたい」「session-handoff」などの明示依頼時のみ使用し、自発的には起動しない。
 ---
 
 # セッションの引き継ぎ
@@ -14,7 +14,7 @@ description: 現在のセッションを次のセッション向けの引き継�
 2. 目的・背景がセッション中に語られていなければ、出力前に質問ツール（またはチャット）でユーザーへ確認する（推測で埋めない。確認するのは目的だけ）
 3. 秘匿情報を除き、引き継ぎ本文をチャットへ出力する
 4. 環境を問わず、`~/.claude/handoffs/<YYYYMMDD-HHMM>-<主題>.md` にも同一の本文をファイル書き込みツールで保存する（日時は `date +%Y%m%d-%H%M`、ファイル名に使えない記号は `-` に置換。リポジトリ内や一時作業領域には書かない）
-5. Herdr または T3 Code 内なら、保存したファイルを使って次セッションを自動起動する（下記「次セッションの自動起動」）。どちらでもなければここで終える
+5. Herdr・Rex・T3 Code 内なら、保存したファイルを使って次セッションを自動起動する（下記「次セッションの自動起動」）。どれでもなければここで終える
 6. auto memory がある環境なら、恒久化すべき知見の保存を提案する（下記「memory への仕分け」）
 
 ## 書き方の基準
@@ -77,7 +77,7 @@ description: 現在のセッションを次のセッション向けの引き継�
 
 ## 次セッションの自動起動
 
-該当する環境でのみ行う。元のセッション・pane は閉じず、`~/.claude/handoffs/` の過去ファイルも消さない。途中で失敗したら失敗箇所と出力を報告して止める（チャット出力を手動で貼れば続行できる）。
+該当する環境でのみ行う（複数満たすときは **T3 Code → Herdr → Rex** の優先順で 1 つだけ使い、Rex 内で Herdr を動かしているときは Herdr を使う）。元のセッション・pane は閉じず、`~/.claude/handoffs/` の過去ファイルも消さない。途中で失敗したら失敗箇所と出力を報告して止める（チャット出力を手動で貼れば続行できる）。
 
 ### Herdr
 
@@ -94,6 +94,27 @@ description: 現在のセッションを次のセッション向けの引き継�
    出力はパイプで切らない（最終行の `pane=... agent=...` が要約）。
 2. `agent read` 出力で次セッションが指示待ちになったことを確認し、pane ID・エージェント名・ファイルパスを報告する。次セッションの応答に誤った前提や却下済みの案があれば、ユーザーに伝言させず `herdr agent prompt` で訂正を送ってから報告する
 3. `agent prompt` が `timeout` や `agent_prompt_stalled` を返しても届いている可能性があるため再送せず、`agent read` の出力で確認する
+
+### Rex
+
+`test -n "${REX_BLOCK:-}"` が成り立つときだけ行う（T3 Code や Herdr の条件も満たす場合はそちらを優先）。`rex` の詳細なコマンド仕様は `rex` skill と `rex --help` に従う。
+
+1. 起動スクリプトを実行する（`rex` コマンドはまずサンドボックス内で実行し、`operation not permitted` やソケット接続エラーで落ちたときだけサンドボックス外で再実行する。出力に `block=` があればペインは作成済みのため再実行しない）:
+   ```bash
+   ~/.claude/skills/session-handoff/scripts/launch-rex.sh \
+     "$HOME/.claude/handoffs/<ファイル名>" \
+     --kind <claude|codex|agy> \
+     --direction <right|down>
+   ```
+   `--kind`（Claude Code は `claude`、Codex は `codex`、Antigravity は `agy`）は省略すると現在のブロックの `program_status` から自動判定する。`--direction` は省略時 `right`（呼び出し元にフォーカス維持）。モデル指定があれば `--model <model>` を付ける。
+   出力はパイプで切らず、最終行の要約（`block=... label=... kind=... direction=... status=... file=...`）から `block=`（フル ID）と `label=` を控える（非ゼロ終了時も開いたブロックは閉じない）。
+2. 以降の `rex` コマンドにはフル ID の `<block>` を渡す。`rex block call -b "<block>" program_status` と `rex capture -b "<block>" --trim | tail -n 40` で次セッションが初期応答を終えて指示待ち（`state` が `idle` / `done`、または `program_status` が空でも画面末尾が入力待ちプロンプト）になったことを確認し、ブロック ID・ラベル・ファイルパスを報告する（まだ `working` なら少し待って再確認し、フォルダ・フックの信頼確認等で `blocked` ならそのペインでの確認を案内する）
+3. 次セッションの応答に誤った前提や却下済みの案があれば、ユーザーに伝言させず次で訂正を送ってから報告する（自分の `$REX_BLOCK` には送らない）:
+   ```bash
+   rex send -b "<block>" "<訂正内容>" &&
+     rex send-key -b "<block>" enter
+   ```
+   送信後は `rex capture -b "<block>" --trim | tail -n 30` で受理されたことを確認する（入力欄に残ったままなら `rex send-key -b "<block>" enter` を 1 回だけ送る）
 
 ### T3 Code
 
