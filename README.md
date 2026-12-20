@@ -46,7 +46,7 @@ cd dotfiles
 ### Terminal
 
 - `.config/ghostty/` - Ghostty terminal configuration
-- `.config/rex/init.lua` - Rex key bindings
+- `.config/rex/init.lua` - Rex configuration (empty: Rex defaults)
 - `.tigrc` - tig configuration
 
 ### Ruby
