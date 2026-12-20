@@ -1,6 +1,6 @@
 # AGENTS.md
 
-> Project-level rules for the `dotfiles` repo only. Global shared rules live in `.agents/AGENTS.md` (linked to `~/.claude/CLAUDE.md` and T3 Code's Antigravity config, and built into `.codex/AGENTS.md`).
+> Project-level rules for the `dotfiles` repo only. Global shared rules live in `.agents/AGENTS.md` (linked to `~/.claude/CLAUDE.md` and `~/.gemini/config/AGENTS.md`, and built into `.codex/AGENTS.md`).
 
 ## Symlinks & New Files
 

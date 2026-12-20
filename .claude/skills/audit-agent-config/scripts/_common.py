@@ -134,7 +134,7 @@ def _quote_is_closed(buf: str) -> bool:
 
 
 def parse_frontmatter(text: str) -> ParsedFrontmatter:
-    """Parse YAML frontmatter strictly enough to catch T3/Claude skill drops without external deps."""
+    """Parse YAML frontmatter strictly enough to catch silent skill drops by agents without external deps."""
     lines = text.splitlines()
     if not lines or lines[0].strip() != "---":
         return ParsedFrontmatter(body=text)

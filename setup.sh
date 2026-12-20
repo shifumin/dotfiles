@@ -110,7 +110,7 @@ json_escape() {
   printf '%s' "$1" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g'
 }
 
-render_t3_skills_json() {
+render_antigravity_skills_json() {
   local paths=()
   if [[ -d "$DOTFILES_DIR/.gemini/skills" ]]; then
     paths+=("$DOTFILES_DIR/.gemini/skills")
@@ -174,48 +174,18 @@ for skill_dir in "$DOTFILES_DIR/.claude/skills"/*/; do
   link_path "$skill_dir" "$HOME/.agents/skills/$skill_name"
 done
 
-# ── T3 Code (Antigravity) 向け設定 ──
-# T3 Code はグローバル設定ルートを ~/.t3/userdata/providers/antigravity/<hash>/ に隔離する一方、
-# UI のスキル検出（AntigravitySkills.ts）は ~/.gemini/config/skills.json を参照し、
-# 起動時の linkAntigravityUserConfig がそれをプロファイルの config/skills.json へ自動リンクする。
-# - config/skills は linkAntigravityUserConfig が ~/.gemini/config/skills に同期（無ければ削除）
-#   するため直接リンクしない
+# ── Antigravity 向け設定 ──
+# グローバル設定ルート ~/.gemini/config/ はランタイムファイル（config.json, projects/ 等）と
+# 同居するため、管理対象のみ個別にリンク・生成する
 # - skills.json は Antigravity の customization.go が "~/" を展開できず絶対パスを要求するため、
-#   リポジトリに実パスをコミットせず setup.sh で ~/.gemini/config/skills.json を生成する
-t3_skills_json="$(render_t3_skills_json)"
-write_generated_file "$HOME/.gemini/config/skills.json" "$t3_skills_json"
-
-t3_ag_configs=()
-for d in "$HOME/.t3/userdata/providers/antigravity"/*/config; do
-  [[ -d "$d" ]] && t3_ag_configs+=("$d")
-done
-if [[ ${#t3_ag_configs[@]} -eq 0 ]]; then
-  echo "WARN: T3 Code Antigravity config dir not found (~/.t3/userdata/providers/antigravity/*/config); launch T3 Code once and re-run setup.sh"
-else
-  for t3_config in "${t3_ag_configs[@]}"; do
-    link_path "$DOTFILES_DIR/.agents/AGENTS.md" "$t3_config/AGENTS.md"
-    link_path "$DOTFILES_DIR/.gemini/config/GEMINI.md" "$t3_config/GEMINI.md"
-    # 旧 setup.sh が生成した実ファイルが残っていれば消してから ~/.gemini/config/skills.json へリンク
-    if [[ -f "$t3_config/skills.json" && ! -L "$t3_config/skills.json" ]]; then
-      command rm -f "$t3_config/skills.json"
-    fi
-    link_path "$HOME/.gemini/config/skills.json" "$t3_config/skills.json"
-    # 旧 setup.sh が張った config/skills リンクが残っていれば掃除（skills.json 経由へ移行済み）
-    if [[ -L "$t3_config/skills" ]]; then
-      target="$(readlink "$t3_config/skills")"
-      case "$target" in
-        "$DOTFILES_DIR"/*)
-          command rm -f "$t3_config/skills"
-          echo "PRUNE: $t3_config/skills (migrated to skills.json)"
-          ;;
-      esac
-    fi
-  done
-fi
+#   リポジトリに実パスをコミットせず setup.sh で生成する（Gemini 専用スキルも entries 経由で読む）
+link_path "$DOTFILES_DIR/.agents/AGENTS.md" "$HOME/.gemini/config/AGENTS.md"
+link_path "$DOTFILES_DIR/.gemini/config/GEMINI.md" "$HOME/.gemini/config/GEMINI.md"
+write_generated_file "$HOME/.gemini/config/skills.json" "$(render_antigravity_skills_json)"
 
 # ── 自作スキルの YAML フロントマター検証 ──
-# T3 Code (AntigravitySkills.ts) は厳格な YAML パーサでフロントマターを読み、
-# クォートなしの ": " や name 欠落があるとスキル一覧から静かに落とすため事前検証する
+# YAML として不正なフロントマター（クォートなしの ": " 等）や name 欠落があると
+# エージェントがスキルを一覧から静かに落とすことがあるため事前検証する
 if command -v ruby &>/dev/null; then
   "$DOTFILES_DIR/scripts/validate-skill-frontmatter.sh" \
     "$DOTFILES_DIR/.claude/skills" "$DOTFILES_DIR/.gemini/skills"
@@ -333,28 +303,6 @@ if [[ -L "$HOME/.gitignore" && "$(readlink "$HOME/.gitignore")" == "$DOTFILES_DI
   command rm -f "$HOME/.gitignore"
   echo "PRUNE: $HOME/.gitignore (migrated to ~/.config/git/ignore)"
 fi
-# 旧 ~/.gemini/ 配下の dotfiles 管理リンク（T3 Code の Antigravity config へ移行済み）
-# 注: ~/.gemini/config/skills.json は T3 Code のスキル検出先として生成するため対象外
-for entry in \
-  "$HOME/.gemini/config/AGENTS.md" \
-  "$HOME/.gemini/config/GEMINI.md" \
-  "$HOME/.gemini/config/skills"/* \
-  "$HOME/.gemini/skills"/*; do
-  [[ -L "$entry" ]] || continue
-  target="$(readlink "$entry")"
-  case "$target" in
-    "$DOTFILES_DIR"/*)
-      command rm -f "$entry"
-      echo "PRUNE: $entry (migrated to T3 Code Antigravity config)"
-      ;;
-  esac
-done
-for empty_dir in \
-  "$HOME/.gemini/config/skills" \
-  "$HOME/.gemini/config" \
-  "$HOME/.gemini/skills"; do
-  rmdir "$empty_dir" 2>/dev/null || true
-done
 for prune_dir in \
   "$HOME/.claude" \
   "$HOME/.claude/skills" \
