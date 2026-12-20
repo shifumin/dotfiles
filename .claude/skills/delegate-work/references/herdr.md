@@ -40,7 +40,7 @@
 
 終了通知が届いたら、出力の `STATE=`（と `TITLE=`・`MSG=`）に応じて次を行う:
 
-- `done` / `idle`: `herdr agent read "<agent>" --source recent-unwrapped --lines 120`（空なら `--source visible`）で完了報告を読み、項目ごとの対応状況を報告する。子がファイルを変更していれば差分レビューに進む。読み終えたら `herdr pane close "<pane>"` で委譲で開いたペインを閉じ（ペイン移動で ID が変わっていれば `herdr agent get "<agent>"` で今の ID を確かめる）、閉じたことと「追加指示が要れば `resume-session` で開き直せる」ことを報告に添える。閉じるのはこの分岐だけで、`blocked`・`gone`・`error`・`timeout` のときと、自分の `$HERDR_PANE_ID` や委譲で開いていないペインは閉じない
+- `done` / `idle`: `herdr agent read "<agent>" --source recent-unwrapped --lines 120`（空なら `--source visible`）で完了報告を読み、項目ごとの対応状況を報告する。子がファイルを変更していれば差分レビューに進む。読み終えたら `herdr pane close "<pane>"` で委譲で開いたペインを閉じ（ペイン移動で ID が変わっていれば `herdr agent get "<agent>"` で今の ID を確かめる）、閉じたことと「追加指示が要れば `resume-session` で開き直せる」ことを報告に添える。閉じるのはこの分岐だけで、`blocked`・`gone`・`error`・`timeout` のときと、自分の `$HERDR_PANE_ID` や委譲で開いていないペインは閉じない。読んだ画面の入力欄に文字が残っていれば、ユーザーが続きを打ちかけているため閉じずにその旨を伝える（未送信の入力は `resume-session` でも戻らない）
 - `blocked`: 承認や質問で止まっているため、`herdr agent read "<agent>" --source visible --lines 40` で画面を確認し、ユーザーにそのペインでの返事をお願いする（返事後に再開したら再度見張りを仕掛ける）
 - `gone` / `error` / `timeout`: エージェントが生存中なら `herdr agent get "<agent>"` と `herdr agent read "<agent>" --source visible --lines 60`、終了してペインだけ残っていれば `herdr pane read "<pane>" --source recent-unwrapped --lines 60` で画面を確かめ、ユーザーに報告する
 
