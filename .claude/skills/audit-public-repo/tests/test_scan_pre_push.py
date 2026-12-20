@@ -61,6 +61,15 @@ class TestScanPrePushAndHooks(unittest.TestCase):
             self.assertFalse(al_unknown.matches_path(".obsidian/plugins/tasknotes/data.json"))
             self.assertTrue(al_other.matches_path("fixtures/allowed.txt"))
 
+            repo_dir = Path(td) / "repo"
+            git(Path(td), "init", "-b", "main", str(repo_dir))
+            git(repo_dir, "remote", "add", "origin", "git@github.com:shifumin/my-vault.git")
+            self.assertEqual(scan.resolve_repo_slug(repo_dir), "shifumin/my-vault")
+            self.assertEqual(
+                scan.resolve_repo_slug(repo_dir, remote_url="https://github.com/shifumin/dotfiles.git"),
+                "shifumin/dotfiles",
+            )
+
         self.assertTrue(scan.should_skip_entropy(".obsidian/plugins/tasknotes/main.js"))
         self.assertFalse(scan.should_skip_entropy(".obsidian/plugins/tasknotes/data.json"))
         self.assertFalse(scan.should_skip_entropy("src/main.js"))
@@ -74,11 +83,7 @@ class TestScanPrePushAndHooks(unittest.TestCase):
             remote_dir = base / "remote.git"
             work_dir = base / "work"
             home_dir = base / "home"
-            cfg_dir = home_dir / ".config"
-            cfg_dir.mkdir(parents=True)
-
-            denylist = cfg_dir / "push-denylist.txt"
-            denylist.write_text("SecretCorpName\n", encoding="utf-8")
+            home_dir.mkdir(parents=True)
 
             git(base, "init", "--bare", str(remote_dir))
             git(base, "init", "-b", "main", str(work_dir))
@@ -130,23 +135,8 @@ class TestScanPrePushAndHooks(unittest.TestCase):
             res_still_in_range = git(work_dir, "push", env=hook_env, check=False)
             self.assertNotEqual(res_still_in_range.returncode, 0)
 
-            # Reset back to origin/main and test denylist block on content & branch name
-            git(work_dir, "reset", "--hard", "origin/main")
-            (work_dir / "notes.md").write_text("Meeting with SecretCorpName tomorrow\n", encoding="utf-8")
-            git(work_dir, "add", "notes.md")
-            git(work_dir, "commit", "-m", "docs: add notes", env=hook_env)
-            res_deny = git(work_dir, "push", env=hook_env, check=False)
-            self.assertNotEqual(res_deny.returncode, 0)
-            self.assertIn("Denylist match", res_deny.stderr)
-
-            # Reset back to origin/main and test denylist in pushed branch name with 0 new commits!
-            git(work_dir, "reset", "--hard", "origin/main")
-            git(work_dir, "checkout", "-b", "feat/secretcorpname-poc")
-            res_branch_deny = git(work_dir, "push", "-u", "origin", "feat/secretcorpname-poc", env=hook_env, check=False)
-            self.assertNotEqual(res_branch_deny.returncode, 0)
-            self.assertIn("Denylist in ref name", res_branch_deny.stderr)
-
             # Clean new branch push succeeds, and branch deletion (:clean-branch) succeeds!
+            git(work_dir, "reset", "--hard", "origin/main")
             git(work_dir, "checkout", "-b", "feat/clean-branch", "origin/main")
             (work_dir / "ok.txt").write_text("hello world\n", encoding="utf-8")
             git(work_dir, "add", "ok.txt")
@@ -165,6 +155,102 @@ class TestScanPrePushAndHooks(unittest.TestCase):
             git(wt_dir, "add", "wt.txt")
             git(wt_dir, "commit", "-m", "feat: worktree commit", env=hook_env)
             self.assertTrue(marker.is_file(), "linked worktree should chain to main .git/hooks/pre-commit")
+
+    def test_no_warning_without_config_files_and_no_gh_on_pre_push(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            base = Path(td)
+            remote_dir = base / "remote.git"
+            work_dir = base / "work"
+            home_dir = base / "empty-home"
+            bin_dir = base / "bin"
+            home_dir.mkdir(parents=True)
+            bin_dir.mkdir(parents=True)
+
+            # Stub gh to detect any unwanted network/CLI invocation during pre-push or staged gates.
+            gh_marker = base / "gh.called"
+            gh_stub = bin_dir / "gh"
+            gh_stub.write_text(
+                f"#!/bin/sh\nprintf 'called' > '{gh_marker}'\nexit 1\n",
+                encoding="utf-8",
+            )
+            gh_stub.chmod(0o755)
+
+            git(base, "init", "--bare", str(remote_dir))
+            git(base, "init", "-b", "main", str(work_dir))
+            git(work_dir, "remote", "add", "origin", str(remote_dir))
+            git(work_dir, "config", "core.hooksPath", str(HOOKS_DIR))
+
+            (work_dir / "hello.txt").write_text("clean content\n", encoding="utf-8")
+            git(work_dir, "add", "hello.txt")
+
+            env = os.environ.copy()
+            env.update({
+                "HOME": str(home_dir),
+                "PATH": f"{bin_dir}:{env.get('PATH', '')}",
+            })
+
+            # 1. Staged mode emits no warning and does not call gh.
+            res_staged = subprocess.run(
+                [sys.executable, "-B", "-I", str(SCRIPT_PATH), "--repo", str(work_dir), "--mode", "staged"],
+                stdin=subprocess.DEVNULL,
+                capture_output=True,
+                text=True,
+                env=env,
+                check=False,
+            )
+            self.assertEqual(res_staged.returncode, 0, res_staged.stderr)
+            self.assertEqual(res_staged.stderr, "")
+            self.assertNotIn("denylist", (res_staged.stdout + res_staged.stderr).lower())
+            self.assertFalse(gh_marker.exists())
+
+            git(work_dir, "commit", "-m", "feat: add clean file", env={"HOME": str(home_dir)})
+            head_sha = git(work_dir, "rev-parse", "HEAD").stdout.strip()
+            zero_oid = "0" * 40
+
+            # 2. Direct pre-push scan against a GitHub remote URL emits zero warnings and skips gh.
+            res_pre_push = subprocess.run(
+                [
+                    sys.executable,
+                    "-B",
+                    "-I",
+                    str(SCRIPT_PATH),
+                    "--repo",
+                    str(work_dir),
+                    "--mode",
+                    "pre-push",
+                    "--remote",
+                    "origin",
+                    "--remote-url",
+                    "https://github.com/shifumin/example.git",
+                ],
+                input=f"refs/heads/main {head_sha} refs/heads/main {zero_oid}\n",
+                capture_output=True,
+                text=True,
+                env=env,
+                check=False,
+            )
+            self.assertEqual(res_pre_push.returncode, 0, res_pre_push.stderr)
+            self.assertEqual(res_pre_push.stdout, "")
+            self.assertEqual(res_pre_push.stderr, "")
+            self.assertFalse(gh_marker.exists(), "pre-push must not invoke gh")
+
+            # 3. End-to-end git push via pre-push hook emits no WARN or missing-file notice.
+            res_push = git(work_dir, "push", "-u", "origin", "main", env={"HOME": str(home_dir)}, check=False)
+            self.assertEqual(res_push.returncode, 0, res_push.stderr)
+            self.assertNotIn("WARN:", res_push.stderr)
+            self.assertNotIn("denylist", res_push.stderr.lower())
+
+            # 4. Full report mode runs cleanly without config files or missing-file warnings.
+            res_full = subprocess.run(
+                [sys.executable, "-B", "-I", str(SCRIPT_PATH), "--repo", str(work_dir), "--mode", "full"],
+                stdin=subprocess.DEVNULL,
+                capture_output=True,
+                text=True,
+                env=env,
+                check=False,
+            )
+            self.assertEqual(res_full.returncode, 0, res_full.stderr)
+            self.assertNotIn("denylist", (res_full.stdout + res_full.stderr).lower())
 
 
 if __name__ == "__main__":

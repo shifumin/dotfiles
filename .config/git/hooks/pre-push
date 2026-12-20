@@ -26,7 +26,7 @@ if common_dir="$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/nu
   fi
 fi
 
-# 2. Enforce secret and public-repo denylist scan on pushed commits and ref names.
+# 2. Block pushes containing Critical secrets or sensitive files in pushed commits.
 self_real_dir="$(cd "$(dirname "$0")" && pwd -P)"
 scanner="$HOME/.claude/skills/audit-public-repo/scripts/scan.py"
 if [[ ! -f "$scanner" ]]; then

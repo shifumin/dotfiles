@@ -2,8 +2,8 @@
 """Public repository privacy, business-info, and secret scanner.
 
 Scans working tree (tracked + non-ignored untracked files) and Git history
-(commits, diffs, messages, author/committer metadata, deleted sensitive paths,
-branches, and tags) without external Python dependencies.
+(commits, diffs, messages, author/committer metadata, and deleted sensitive
+paths across all branches and tags) without external Python dependencies.
 """
 
 from __future__ import annotations
@@ -21,7 +21,6 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Iterable
 
-DEFAULT_DENYLIST = Path.home() / ".config" / "push-denylist.txt"
 DEFAULT_ALLOWLIST = Path.home() / ".config" / "public-audit-allowlist.txt"
 
 # Lockfiles / minified bundles where generic high-entropy checks produce noise.
@@ -172,7 +171,7 @@ SEVERITY_ORDER = {"Critical": 0, "High": 1, "Medium": 2, "Low": 3}
 class Finding:
     severity: str
     category: str
-    scope: str  # "worktree" | "history" | "metadata" | "ref"
+    scope: str  # "worktree" | "history" | "metadata" | "staged" | "pre-push"
     location: str
     masked_value: str
     detail: str
@@ -326,17 +325,28 @@ def extract_public_handles(repo: Path) -> set[str]:
     return handles
 
 
-def get_visibility(repo: Path, remote_name: str = "origin", remote_url: str = "") -> tuple[str, str]:
+def resolve_remote_url(repo: Path, remote_name: str = "origin", remote_url: str = "") -> str:
     target_url = (remote_url or "").strip()
-    if not target_url and remote_name and "/" not in remote_name and ":" not in remote_name:
-        cfg = run_git(repo, ["config", "--get", f"remote.{remote_name}.url"])
-        if cfg.returncode == 0:
-            target_url = cfg.stdout.strip()
+    if not target_url and remote_name:
+        if "/" in remote_name or ":" in remote_name:
+            target_url = remote_name.strip()
+        else:
+            cfg = run_git(repo, ["config", "--get", f"remote.{remote_name}.url"])
+            if cfg.returncode == 0:
+                target_url = cfg.stdout.strip()
     if not target_url:
         cfg = run_git(repo, ["config", "--get", "remote.origin.url"])
         if cfg.returncode == 0:
             target_url = cfg.stdout.strip()
+    return target_url
 
+
+def resolve_repo_slug(repo: Path, remote_name: str = "origin", remote_url: str = "") -> str:
+    return extract_github_slug(resolve_remote_url(repo, remote_name=remote_name, remote_url=remote_url))
+
+
+def get_visibility(repo: Path, remote_name: str = "origin", remote_url: str = "") -> tuple[str, str]:
+    target_url = resolve_remote_url(repo, remote_name=remote_name, remote_url=remote_url)
     slug = extract_github_slug(target_url)
     # Non-GitHub explicit URL (e.g. local bare remote or self-hosted git): skip gh network call.
     if target_url and not slug:
@@ -364,18 +374,6 @@ def get_visibility(repo: Path, remote_name: str = "origin", remote_url: str = ""
     except (FileNotFoundError, subprocess.TimeoutExpired, json.JSONDecodeError):
         pass
     return "UNKNOWN", slug
-
-
-def load_denylist(path: Path) -> tuple[list[str], bool]:
-    if not path.is_file():
-        return [], False
-    terms: list[str] = []
-    for raw in path.read_text(encoding="utf-8", errors="replace").splitlines():
-        line = raw.strip()
-        if not line or line.startswith("#"):
-            continue
-        terms.append(line)
-    return terms, True
 
 
 def check_filename(rel_path: str, scope: str, commit: str = "") -> list[Finding]:
@@ -410,7 +408,6 @@ def scan_text_line(
     location: str,
     rel_path: str,
     scope: str,
-    denylist: list[str],
     allowlist: Allowlist,
     public_handles: set[str],
     commit: str = "",
@@ -460,30 +457,21 @@ def scan_text_line(
                     Finding("Medium", "Potential secret assignment", scope, location, mask_value(val), f"entropy={ent:.2f}", commit)
                 )
 
-    # 5. Denylist (case-insensitive substring match)
-    if denylist:
-        line_low = line.lower()
-        for term in denylist:
-            if term.lower() in line_low and not allowlist.matches_value(term, line):
-                findings.append(
-                    Finding("High", "Denylist match", scope, location, mask_value(term), "Matched ~/.config/push-denylist.txt", commit)
-                )
-
-    # 6. Emails
+    # 5. Emails
     for m in EMAIL_RE.finditer(line):
         email = m.group(0)
         if is_safe_email(email) or allowlist.matches_value(email, line):
             continue
         findings.append(Finding("High", "Email address", scope, location, mask_value(email), "Non-noreply email address", commit))
 
-    # 7. Japanese mobile phone number
+    # 6. Japanese mobile phone number
     for m in JP_PHONE_RE.finditer(line):
         val = m.group(0)
         if allowlist.matches_value(val, line):
             continue
         findings.append(Finding("High", "Phone number", scope, location, mask_value(val), "Japanese mobile number pattern", commit))
 
-    # 8. Internal URLs & Private IPs
+    # 7. Internal URLs & Private IPs
     for m in INTERNAL_URL_RE.finditer(line):
         val = m.group(0)
         if allowlist.matches_value(val, line):
@@ -496,7 +484,7 @@ def scan_text_line(
             continue
         findings.append(Finding("Medium", "Private IP", scope, location, ip, "Private network IPv4 address", commit))
 
-    # 9. Local absolute paths (/Users/<name>, /home/<name>, C:\Users\<name>)
+    # 8. Local absolute paths (/Users/<name>, /home/<name>, C:\Users\<name>)
     for m in LOCAL_PATH_RE.finditer(line):
         uname = m.group(1) or m.group(2) or m.group(3) or ""
         if not uname or uname.lower() in GENERIC_USERNAMES or uname.startswith(("$", "<")):
@@ -531,7 +519,6 @@ def list_worktree_files(repo: Path, mode: str) -> list[str]:
 def scan_worktree(
     repo: Path,
     files: list[str],
-    denylist: list[str],
     allowlist: Allowlist,
     public_handles: set[str],
 ) -> tuple[list[Finding], list[dict[str, object]], list[str]]:
@@ -558,7 +545,7 @@ def scan_worktree(
         inventory.append({"path": rel, "lines": len(lines), "bytes": len(raw)})
         for idx, line in enumerate(lines, start=1):
             findings.extend(
-                scan_text_line(line, f"{rel}:{idx}", rel, "worktree", denylist, allowlist, public_handles)
+                scan_text_line(line, f"{rel}:{idx}", rel, "worktree", allowlist, public_handles)
             )
     return findings, inventory, skipped_binary
 
@@ -586,7 +573,6 @@ def resolve_history_rev_args(repo: Path, mode: str, rev_range: str | None) -> tu
 def scan_history(
     repo: Path,
     rev_args: list[str],
-    denylist: list[str],
     allowlist: Allowlist,
     public_handles: set[str],
 ) -> tuple[list[Finding], dict[str, object]]:
@@ -625,7 +611,6 @@ def scan_history(
                     f"commit:{short} (msg:{line_no}, {date_s})",
                     "",
                     "history",
-                    denylist,
                     allowlist,
                     public_handles,
                     commit=short,
@@ -701,45 +686,23 @@ def scan_history(
             continue
         loc = f"commit:{cur_sha} {cur_file} ({cur_date})" if cur_file else f"commit:{cur_sha} ({cur_date})"
         findings.extend(
-            scan_text_line(content, loc, cur_file, "history", denylist, allowlist, public_handles, commit=cur_sha)
+            scan_text_line(content, loc, cur_file, "history", allowlist, public_handles, commit=cur_sha)
         )
     proc.wait()
-
-    # 4. Branch and tag names against denylist
-    if denylist:
-        refs = run_git(repo, ["for-each-ref", "--format=%(refname:short)"]).stdout.splitlines()
-        for ref in refs:
-            ref_low = ref.lower()
-            for term in denylist:
-                if term.lower() in ref_low and not allowlist.matches_value(term, ref):
-                    findings.append(
-                        Finding("High", "Denylist in ref name", "ref", ref, mask_value(term), "Branch or tag matches denylist")
-                    )
 
     return findings, stats
 
 
 def scan_staged(
     repo: Path,
-    denylist: list[str],
-    denylist_exists: bool,
-    denylist_path: Path,
     allowlist: Allowlist,
     public_handles: set[str],
-    visibility: str,
-) -> tuple[list[Finding], list[str]]:
+) -> list[Finding]:
     """Fast pre-commit gate for staged changes.
 
     Blocks on Critical findings (secrets, private keys, credential URLs,
-    sensitive filenames) in all repos, and on denylist matches when repository
-    visibility is PUBLIC or UNKNOWN.
+    high-entropy secret assignments, sensitive filenames).
     """
-    check_denylist = visibility in ("PUBLIC", "UNKNOWN")
-    active_denylist = denylist if check_denylist else []
-    warnings: list[str] = []
-    if check_denylist and not denylist_exists:
-        warnings.append(f"WARN: repository visibility={visibility}, denylist not found: {denylist_path}")
-
     findings: list[Finding] = []
 
     # 1. Check staged filenames (Added / Copied / Modified / Renamed)
@@ -777,11 +740,11 @@ def scan_staged(
             cur_line += 1
         if not content.strip():
             continue
-        for f in scan_text_line(content, loc, cur_file, "staged", active_denylist, allowlist, public_handles):
-            if f.severity == "Critical" or f.category == "Denylist match":
+        for f in scan_text_line(content, loc, cur_file, "staged", allowlist, public_handles):
+            if f.severity == "Critical":
                 findings.append(f)
 
-    return findings, warnings
+    return findings
 
 
 def parse_pre_push_lines(raw_stdin: str) -> list[tuple[str, str, str, str]]:
@@ -839,55 +802,23 @@ def scan_pre_push(
     repo: Path,
     updates: list[tuple[str, str, str, str]],
     remote_name: str,
-    denylist: list[str],
-    denylist_exists: bool,
-    denylist_path: Path,
     allowlist: Allowlist,
     public_handles: set[str],
-    visibility: str,
-) -> tuple[list[Finding], list[str]]:
-    """Fast pre-push gate for commits and ref names leaving the machine.
+) -> list[Finding]:
+    """Fast pre-push gate for commits leaving the machine.
 
-    Blocks on Critical findings in all repos, and on denylist matches when
-    repository visibility is PUBLIC or UNKNOWN.
+    Blocks on Critical findings (secrets, private keys, credential URLs,
+    high-entropy secret assignments, sensitive filenames).
     """
-    check_denylist = visibility in ("PUBLIC", "UNKNOWN")
-    active_denylist = denylist if check_denylist else []
-    warnings: list[str] = []
-    if check_denylist and not denylist_exists:
-        warnings.append(f"WARN: repository visibility={visibility}, denylist not found: {denylist_path}")
-
     findings: list[Finding] = []
-
-    # 1. Check pushed ref names against denylist
-    if active_denylist:
-        checked_refs: set[str] = set()
-        for local_ref, _, remote_ref, _ in updates:
-            for ref in (local_ref, remote_ref):
-                if not ref or ref == "(delete)" or ref in checked_refs:
-                    continue
-                checked_refs.add(ref)
-                ref_low = ref.lower()
-                for term in active_denylist:
-                    if term.lower() in ref_low and not allowlist.matches_value(term, ref):
-                        findings.append(
-                            Finding(
-                                "High",
-                                "Denylist in ref name",
-                                "pre-push",
-                                ref,
-                                mask_value(term),
-                                "Pushed branch or tag matches denylist",
-                            )
-                        )
 
     commits = collect_pre_push_commits(repo, updates, remote_name)
     if not commits:
-        return findings, warnings
+        return findings
 
     stdin_shas = "\n".join(commits) + "\n"
 
-    # 2. Commit messages
+    # 1. Commit messages
     sep = "\x1f"
     rec = "\x1e"
     meta_proc = subprocess.run(
@@ -916,15 +847,14 @@ def scan_pre_push(
                 f"commit:{short} (msg:{line_no}, {date_s})",
                 "",
                 "pre-push",
-                active_denylist,
                 allowlist,
                 public_handles,
                 commit=short,
             ):
-                if f.severity == "Critical" or f.category == "Denylist match":
+                if f.severity == "Critical":
                     findings.append(f)
 
-    # 3. Added/Copied/Modified/Renamed filenames across pushed commits
+    # 2. Added/Copied/Modified/Renamed filenames across pushed commits
     paths_proc = subprocess.run(
         [
             "git",
@@ -961,7 +891,7 @@ def scan_pre_push(
             if f.severity == "Critical":
                 findings.append(f)
 
-    # 4. Added diff lines across pushed commits (--root covers initial commit; --cc covers conflict resolutions)
+    # 3. Added diff lines across pushed commits (--root covers initial commit; --cc covers conflict resolutions)
     diff_proc = subprocess.Popen(
         [
             "git",
@@ -1036,16 +966,15 @@ def scan_pre_push(
             loc,
             cur_file,
             "pre-push",
-            active_denylist,
             allowlist,
             public_handles,
             commit=cur_sha,
         ):
-            if f.severity == "Critical" or f.category == "Denylist match":
+            if f.severity == "Critical":
                 findings.append(f)
     diff_proc.wait()
 
-    return findings, warnings
+    return findings
 
 
 def deduplicate_and_summarize(findings: list[Finding]) -> tuple[list[Finding], dict[str, int]]:
@@ -1068,9 +997,6 @@ def render_markdown(
     name_with_owner: str,
     mode: str,
     history_desc: str,
-    denylist_path: Path,
-    denylist_exists: bool,
-    denylist_count: int,
     allowlist_path: Path,
     warnings: list[str],
     findings: list[Finding],
@@ -1086,10 +1012,6 @@ def render_markdown(
     out.append(f"- **Repository**: `{name_with_owner or repo.name}` (`{repo}`)")
     out.append(f"- **Visibility**: `{visibility}`")
     out.append(f"- **Mode**: `{mode}` (history: `{history_desc}`, commits scanned: `{history_stats.get('commits_scanned', 0)}`)")
-    out.append(
-        f"- **Denylist**: `{denylist_path}` "
-        + (f"(loaded: {denylist_count} terms)" if denylist_exists else "(NOT FOUND — custom term check skipped)")
-    )
     out.append(f"- **Allowlist**: `{allowlist_path}` ({'loaded' if allowlist_path.is_file() else 'not configured'})")
     out.append(
         f"- **Findings**: Critical={counts.get('Critical', 0)}, High={counts.get('High', 0)}, "
@@ -1153,12 +1075,11 @@ def main(argv: list[str] | None = None) -> int:
         "--mode",
         choices=("full", "unpushed", "diff", "range", "staged", "pre-push"),
         default="full",
-        help="Audit scope (staged/pre-push exit 1 on Critical or PUBLIC/UNKNOWN denylist match)",
+        help="Audit scope (staged/pre-push exit 1 on Critical findings)",
     )
     parser.add_argument("--range", dest="rev_range", default=None, help="Git revision range when --mode range")
     parser.add_argument("--remote", default="origin", help="Remote name passed to pre-push hook (default: origin)")
     parser.add_argument("--remote-url", default="", help="Remote URL passed to pre-push hook")
-    parser.add_argument("--denylist", default=str(DEFAULT_DENYLIST), help="Path to denylist file")
     parser.add_argument("--allowlist", default=str(DEFAULT_ALLOWLIST), help="Path to optional allowlist file")
     parser.add_argument("--format", choices=("markdown", "json"), default="markdown", help="Output format")
     parser.add_argument("--max-per-bucket", type=int, default=15, help="Max items shown per section in markdown")
@@ -1170,39 +1091,28 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     repo = Path(top.stdout.strip())
 
-    denylist_path = Path(args.denylist).expanduser()
     allowlist_path = Path(args.allowlist).expanduser()
-    denylist, denylist_exists = load_denylist(denylist_path)
     public_handles = extract_public_handles(repo)
 
     if args.mode == "pre-push":
         updates = parse_pre_push_lines(sys.stdin.read())
         if not updates:
             return 0
-        visibility, name_with_owner = get_visibility(repo, remote_name=args.remote, remote_url=args.remote_url)
+        name_with_owner = resolve_repo_slug(repo, remote_name=args.remote, remote_url=args.remote_url)
         allowlist = Allowlist.load(allowlist_path, repo_id=name_with_owner)
-        raw_findings, push_warnings = scan_pre_push(
+        raw_findings = scan_pre_push(
             repo,
             updates,
             args.remote,
-            denylist,
-            denylist_exists,
-            denylist_path,
             allowlist,
             public_handles,
-            visibility,
         )
         findings, counts = deduplicate_and_summarize(raw_findings)
-        for w in push_warnings:
-            print(w, file=sys.stderr)
         if args.format == "json":
             payload = {
                 "repo": str(repo),
                 "name_with_owner": name_with_owner,
-                "visibility": visibility,
                 "mode": "pre-push",
-                "denylist_exists": denylist_exists,
-                "warnings": push_warnings,
                 "counts": counts,
                 "findings": [asdict(f) for f in findings],
             }
@@ -1211,29 +1121,21 @@ def main(argv: list[str] | None = None) -> int:
             for f in findings:
                 print(f"[{f.severity}] {f.category} | {f.location} | {f.masked_value} | {f.detail}", file=sys.stderr)
             print(
-                f"ERROR: push blocked — {len(findings)} finding(s) detected (visibility={visibility})",
+                f"ERROR: push blocked — {len(findings)} Critical finding(s) detected",
                 file=sys.stderr,
             )
         return 1 if findings else 0
 
-    visibility, name_with_owner = get_visibility(repo, remote_name=args.remote, remote_url=args.remote_url)
-    allowlist = Allowlist.load(allowlist_path, repo_id=name_with_owner)
-
     if args.mode == "staged":
-        raw_findings, staged_warnings = scan_staged(
-            repo, denylist, denylist_exists, denylist_path, allowlist, public_handles, visibility
-        )
+        name_with_owner = resolve_repo_slug(repo, remote_name=args.remote, remote_url=args.remote_url)
+        allowlist = Allowlist.load(allowlist_path, repo_id=name_with_owner)
+        raw_findings = scan_staged(repo, allowlist, public_handles)
         findings, counts = deduplicate_and_summarize(raw_findings)
-        for w in staged_warnings:
-            print(w, file=sys.stderr)
         if args.format == "json":
             payload = {
                 "repo": str(repo),
                 "name_with_owner": name_with_owner,
-                "visibility": visibility,
                 "mode": "staged",
-                "denylist_exists": denylist_exists,
-                "warnings": staged_warnings,
                 "counts": counts,
                 "findings": [asdict(f) for f in findings],
             }
@@ -1243,25 +1145,21 @@ def main(argv: list[str] | None = None) -> int:
                 for f in findings:
                     print(f"[{f.severity}] {f.category} | {f.location} | {f.masked_value} | {f.detail}")
                 print(
-                    f"ERROR: {len(findings)} blocking finding(s) detected in staged diff (visibility={visibility})",
+                    f"ERROR: {len(findings)} blocking finding(s) detected in staged diff",
                     file=sys.stderr,
                 )
             else:
-                print(f"OK: staged diff clean (visibility={visibility})")
+                print("OK: staged diff clean")
         return 1 if findings else 0
 
-    warnings: list[str] = []
-    if not denylist_exists:
-        warnings.append(
-            f"Denylist not found at {denylist_path}. Create it (one term per line: real name, employer, internal domains/projects) for stronger personal/work info checks."
-        )
+    visibility, name_with_owner = get_visibility(repo, remote_name=args.remote, remote_url=args.remote_url)
+    allowlist = Allowlist.load(allowlist_path, repo_id=name_with_owner)
 
-    rev_args, history_desc, rev_warnings = resolve_history_rev_args(repo, args.mode, args.rev_range)
-    warnings.extend(rev_warnings)
+    rev_args, history_desc, warnings = resolve_history_rev_args(repo, args.mode, args.rev_range)
 
     worktree_files = list_worktree_files(repo, args.mode)
-    wt_findings, inventory, skipped_binary = scan_worktree(repo, worktree_files, denylist, allowlist, public_handles)
-    hist_findings, hist_stats = scan_history(repo, rev_args, denylist, allowlist, public_handles)
+    wt_findings, inventory, skipped_binary = scan_worktree(repo, worktree_files, allowlist, public_handles)
+    hist_findings, hist_stats = scan_history(repo, rev_args, allowlist, public_handles)
 
     findings, counts = deduplicate_and_summarize(wt_findings + hist_findings)
 
@@ -1272,8 +1170,6 @@ def main(argv: list[str] | None = None) -> int:
             "visibility": visibility,
             "mode": args.mode,
             "history_scope": history_desc,
-            "denylist_exists": denylist_exists,
-            "denylist_terms": len(denylist),
             "warnings": warnings,
             "counts": counts,
             "history_stats": hist_stats,
@@ -1290,9 +1186,6 @@ def main(argv: list[str] | None = None) -> int:
                 name_with_owner=name_with_owner,
                 mode=args.mode,
                 history_desc=history_desc,
-                denylist_path=denylist_path,
-                denylist_exists=denylist_exists,
-                denylist_count=len(denylist),
                 allowlist_path=allowlist_path,
                 warnings=warnings,
                 findings=findings,
