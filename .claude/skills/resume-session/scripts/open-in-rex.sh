@@ -3,7 +3,7 @@
 #
 # Usage: open-in-rex.sh --tool claude|codex --id SESSION_ID [--cwd DIR] [--direction right|down] [--no-focus]
 #   --cwd        directory to resume in (use the session's own cwd; default: $PWD)
-#   --direction  split direction; default picks right if columns >= 2 * rows, down otherwise (falls back to right if size is unavailable)
+#   --direction  split direction (default: right)
 #   --no-focus   keep focus in the calling pane
 #
 # Try inside the sandbox first; retry outside the sandbox if Rex socket connection fails (e.g. operation not permitted).
@@ -26,7 +26,7 @@ normalize_dir() {
 tool=""
 id=""
 cwd="$PWD"
-direction=""
+direction="right"
 focus=1
 while (($#)); do
   case "$1" in
@@ -63,7 +63,7 @@ case "$tool" in
 esac
 
 [[ "$id" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || { echo "invalid --id: $id" >&2; exit 2; }
-if [[ -n "$direction" && "$direction" != "right" && "$direction" != "down" ]]; then
+if [[ "$direction" != "right" && "$direction" != "down" ]]; then
   echo "invalid --direction: $direction (expected right or down)" >&2
   exit 2
 fi
@@ -74,19 +74,6 @@ command -v jq >/dev/null 2>&1 || { echo "jq is required" >&2; exit 1; }
 
 cwd=$(normalize_dir "$cwd")
 [[ -d "$cwd" ]] || { echo "cwd does not exist: $cwd" >&2; exit 1; }
-
-if [[ -z "$direction" ]]; then
-  if size_out=$(rex block call -b "$REX_BLOCK" size 2>/dev/null); then
-    # Terminal cells are about twice as tall as wide, so compare columns against 2x rows.
-    direction=$(printf '%s\n' "$size_out" | jq -r '
-      if ((.columns // 0) > 0 and (.rows // 0) > 0) then
-        if .columns >= 2 * .rows then "right" else "down" end
-      else empty end' 2>/dev/null | head -n1 || true)
-  fi
-  if [[ "$direction" != "right" && "$direction" != "down" ]]; then
-    direction="right"
-  fi
-fi
 
 case "$direction" in
   right) rex_split="right" ;;
@@ -112,47 +99,36 @@ fi
 
 summary="block=$block tool=$tool id=$id cwd=$cwd direction=$direction"
 
-# Wait briefly for the interactive shell and resumed CLI to render or fail.
-started=1
-start_err=""
-sleep 2
-for attempt in 1 2 3 4; do
+# Report why the block's command is no longer running, or nothing while it still runs.
+startup_error() {
+  local proc_out exit_info
   if ! proc_out=$(rex block call -b "$block" process 2>&1); then
-    started=0
-    start_err="block closed or unreachable during startup: $proc_out"
-    break
+    printf 'block closed or unreachable during startup: %s' "$proc_out"
+    return
   fi
   exit_info=$(printf '%s\n' "$proc_out" | jq -r '
     if .last_exit != null then
       "exit_code=\(.last_exit.exit_code)" + (if .last_exit.error then " (\(.last_exit.error))" else "" end)
     else empty end' 2>/dev/null || true)
-  if [[ -n "$exit_info" ]]; then
-    started=0
-    start_err="command exited during startup: $exit_info"
-    break
-  fi
+  [[ -z "$exit_info" ]] || printf 'command exited during startup: %s' "$exit_info"
+}
+
+# Wait for the interactive shell and resumed CLI to render, then check it did not exit.
+start_err=""
+sleep 2
+for _ in 1 2 3 4; do
+  start_err=$(startup_error)
+  [[ -z "$start_err" ]] || break
   cap_probe=$(rex capture -b "$block" --trim 2>/dev/null || true)
   if [[ -n "${cap_probe//[[:space:]]/}" ]]; then
     sleep 1
-    if ! proc_out=$(rex block call -b "$block" process 2>&1); then
-      started=0
-      start_err="block closed or unreachable during startup: $proc_out"
-    else
-      exit_info=$(printf '%s\n' "$proc_out" | jq -r '
-        if .last_exit != null then
-          "exit_code=\(.last_exit.exit_code)" + (if .last_exit.error then " (\(.last_exit.error))" else "" end)
-        else empty end' 2>/dev/null || true)
-      if [[ -n "$exit_info" ]]; then
-        started=0
-        start_err="command exited during startup: $exit_info"
-      fi
-    fi
+    start_err=$(startup_error)
     break
   fi
-  if [[ "$attempt" -lt 4 ]]; then
-    sleep 1
-  fi
+  sleep 1
 done
+started=1
+[[ -z "$start_err" ]] || started=0
 
 if (( ! started )); then
   printf 'rex session start failed (block=%s, tool=%s):\n%s\n' "$block" "$tool" "$start_err" >&2
