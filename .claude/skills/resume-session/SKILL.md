@@ -1,6 +1,6 @@
 ---
 name: resume-session
-description: "過去の Claude Code / Codex / T3 Code セッションを PR番号・チケットキー・キーワードで検索し、Herdr / Rex 内は分割ペインで再開、T3 Code 内はスレッドリンクを提示する（外部は再開コマンド案内）。「〇〇をやっていたセッションある？」「前のセッションに戻りたい」「横で開き直して」「resume-session」等で使用。対象外: 引き継ぎ（session-handoff）、振り返り（review-sessions）。"
+description: "過去の Claude Code / Codex セッションを PR番号・チケットキー・キーワードで検索し、Herdr / Rex 内は分割ペインで再開する（外部は再開コマンド案内）。「〇〇をやっていたセッションある？」「前のセッションに戻りたい」「横で開き直して」「resume-session」等で使用。対象外: 引き継ぎ（session-handoff）、振り返り（review-sessions）。"
 ---
 
 # 過去セッションを探して再開する
@@ -9,21 +9,7 @@ description: "過去の Claude Code / Codex / T3 Code セッションを PR番�
 
 PR 番号やチケットキー（`PROJ-123`）など識別性の高い語を優先する。一般的な語は複数並べて AND で絞る。
 
-## 2. 環境に応じて検索・再開する
-
-`t3_thread_search`（t3-code MCP）が使える環境では **T3 Code** を優先し、それ以外は **CLI 検索（Herdr / Rex / 外部）** を使う。
-
-### T3 Code 内
-
-1. `t3_thread_search` で現プロジェクトを検索する（タイトル・ブランチ・PR・本文が対象で、取り込み済みの Claude セッションも含まれる。アクティブスレッド限定・非網羅）
-   - 0 件なら `t3_thread_list`（`allProjects: true`・タイトル一致の `titleContains`）や、`t3_project_list` で `projectId` を引いた別プロジェクトへの `t3_thread_search` で広げる
-   - それでも 0 件、またはターミナル側の CLI セッションと分かっている場合は下の「CLI 検索」へフォールバックする
-2. 現在のスレッド（`currentThreadId`）は除外する
-   - 1 件に絞れたら必要に応じ `t3_thread_read` で確認し、スレッドの `link`（`t3-thread://...`）をそのまま記載して何をしていたスレッドかを 1〜2 文で添える
-   - 拮抗していれば上位 3〜5 件を `link`（と一致元、タイトルだけで判別しにくい候補だけ `t3_thread_read` で確認した要点）で示して選んでもらう
-3. 既定では `t3_thread_send` を呼ばない（勝手にターンを走らせない）。ユーザーからそのスレッドへメッセージを送って続行する明示依頼があったときだけ使う
-
-### CLI 検索（Herdr / Rex 内・その他・T3 Code のフォールバック）
+## 2. 検索・再開する
 
 1. 検索する（サンドボックス内で動く。ハイフン始まりの語は `--` の後ろに置く）:
    ```bash
@@ -52,7 +38,7 @@ PR 番号やチケットキー（`PROJ-123`）など識別性の高い語を優�
      ```
      - 既定は右に分割。向き指定があれば `--direction right|down`、フォーカス維持の希望があれば `--no-focus` を付ける。出力はパイプで切らない（最終行の `block=...` が要約）
      - 成功時は画面末尾で再開を確認し、ツール・セッション ID・ブロック ID と何をしていたセッションかを 1〜2 文で報告する。起動失敗や画面エラー時は、開いたブロックを勝手に閉じずブロック ID・エラー内容・画面末尾を報告する
-   - どちらでもない場合（T3 Code からのフォールバック含む）は開かず、再開コマンド（`claude --resume <id>` / `codex resume <id>`。`cwd` が違えば `cd '<cwd>' && ` を前に付ける）を伝える
+   - どちらでもない場合は開かず、再開コマンド（`claude --resume <id>` / `codex resume <id>`。`cwd` が違えば `cd '<cwd>' && ` を前に付ける）を伝える
 
 ## 注意
 

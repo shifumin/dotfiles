@@ -1,7 +1,7 @@
 #!/bin/bash
 set -euo pipefail
 
-# Prepend Homebrew paths so GUI Git clients (Obsidian Git, T3 Code, Cursor, etc.) find gh and python3.
+# Prepend Homebrew paths so GUI Git clients (Obsidian Git, Cursor, etc.) find gh and python3.
 for d in /opt/homebrew/bin /usr/local/bin; do
   if [[ -d "$d" && ":$PATH:" != *":$d:"* ]]; then
     PATH="$d:$PATH"

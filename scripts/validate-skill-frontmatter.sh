@@ -1,6 +1,6 @@
 #!/bin/bash
-# Validate SKILL.md YAML frontmatter strictly (T3 Code's AntigravitySkills.ts
-# drops skills silently on YAML errors, unquoted ": ", or missing/mismatched name).
+# Validate SKILL.md YAML frontmatter strictly (agents may drop skills silently
+# on YAML errors, unquoted ": ", or missing/mismatched name).
 #
 # Usage:
 #   scripts/validate-skill-frontmatter.sh [DIR_OR_SKILL_MD ...]

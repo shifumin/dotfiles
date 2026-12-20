@@ -1,6 +1,6 @@
 ---
 name: session-handoff
-description: 現在のセッションを次のセッション向けの引き継ぎとしてチャットへ出力し、`~/.claude/handoffs/` にも書き出す。Herdr・Rex・T3 Code 内では次セッションを自動起動する。開発に限らず調査・分析・コーチングでも使う。「引き継ぎをまとめて」「引き継ぎ内容をまとめて」「次のセッションに移りたい」「別セッションで続きをやりたい」「session-handoff」などの明示依頼時のみ使用し、自発的には起動しない。
+description: 現在のセッションを次のセッション向けの引き継ぎとしてチャットへ出力し、`~/.claude/handoffs/` にも書き出す。Herdr・Rex 内では次セッションを自動起動する。開発に限らず調査・分析・コーチングでも使う。「引き継ぎをまとめて」「引き継ぎ内容をまとめて」「次のセッションに移りたい」「別セッションで続きをやりたい」「session-handoff」などの明示依頼時のみ使用し、自発的には起動しない。
 ---
 
 # セッションの引き継ぎ
@@ -14,7 +14,7 @@ description: 現在のセッションを次のセッション向けの引き継�
 2. 目的・背景がセッション中に語られていなければ、出力前に質問ツール（またはチャット）でユーザーへ確認する（推測で埋めない。確認するのは目的だけ）
 3. 秘匿情報を除き、引き継ぎ本文をチャットへ出力する
 4. 環境を問わず、`~/.claude/handoffs/<YYYYMMDD-HHMM>-<主題>.md` にも同一の本文をファイル書き込みツールで保存する（日時は `date +%Y%m%d-%H%M`、ファイル名に使えない記号は `-` に置換。リポジトリ内や一時作業領域には書かない）
-5. Herdr・Rex・T3 Code 内なら、保存したファイルを使って次セッションを自動起動する（下記「次セッションの自動起動」）。どれでもなければここで終える
+5. Herdr・Rex 内なら、保存したファイルを使って次セッションを自動起動する（下記「次セッションの自動起動」）。どちらでもなければここで終える
 6. auto memory がある環境なら、恒久化すべき知見の保存を提案する（下記「memory への仕分け」）
 
 ## 書き方の基準
@@ -77,7 +77,7 @@ description: 現在のセッションを次のセッション向けの引き継�
 
 ## 次セッションの自動起動
 
-該当する環境でのみ行う（複数満たすときは **T3 Code → Herdr → Rex** の優先順で 1 つだけ使い、Rex 内で Herdr を動かしているときは Herdr を使う）。元のセッション・pane は閉じず、`~/.claude/handoffs/` の過去ファイルも消さない。途中で失敗したら失敗箇所と出力を報告して止める（チャット出力を手動で貼れば続行できる）。
+該当する環境でのみ行う（両方満たすとき、つまり Rex 内で Herdr を動かしているときは Herdr だけを使う）。元のセッション・pane は閉じず、`~/.claude/handoffs/` の過去ファイルも消さない。途中で失敗したら失敗箇所と出力を報告して止める（チャット出力を手動で貼れば続行できる）。`fork`・`/compact` は今のセッションの文脈を持ち越すため使わない。
 
 ### Herdr
 
@@ -97,7 +97,7 @@ description: 現在のセッションを次のセッション向けの引き継�
 
 ### Rex
 
-`test -n "${REX_BLOCK:-}"` が成り立つときだけ行う（T3 Code や Herdr の条件も満たす場合はそちらを優先）。`rex` の詳細なコマンド仕様は `rex` skill と `rex --help` に従う。
+`test -n "${REX_BLOCK:-}"` が成り立つときだけ行う（Herdr の条件も満たす場合はそちらを優先）。`rex` の詳細なコマンド仕様は `rex` skill と `rex --help` に従う。
 
 1. 起動スクリプトを実行する（`rex` コマンドはまずサンドボックス内で実行し、`operation not permitted` やソケット接続エラーで落ちたときだけサンドボックス外で再実行する。出力に `block=` があればペインは作成済みのため再実行しない）:
    ```bash
@@ -115,30 +115,6 @@ description: 現在のセッションを次のセッション向けの引き継�
      rex send-key -b "<block>" enter
    ```
    送信後は `rex capture -b "<block>" --trim | tail -n 30` で受理されたことを確認する（入力欄に残ったままなら `rex send-key -b "<block>" enter` を 1 回だけ送る）
-
-### T3 Code
-
-以下のいずれかを満たすときに行う（仕様の正本: https://github.com/pingdotgg/t3code/blob/main/docs/user/outside-agents.md）。
-
-- `CLAUDE_CODE_ENTRYPOINT=t3-code`
-- `T3_ACP_MCP_NODE` が設定されている
-- `t3-code` MCP server（`t3_thread_launch` 等）が利用できる
-
-1. MCP ツール `t3_thread_launch` が使える場合は、次を渡して呼ぶ（完了は待たず、返ってきた `threadId`・リンク・ファイルパスを報告する）:
-   - `title`: 主題だけを短く（例: `ログイン画面の不具合調査`。`handoff` や時刻の接頭辞は付けない）
-   - `message`: 書き出した引き継ぎファイルの内容（上限 120k 文字）
-   - `projectId`: 渡さない（現在のプロジェクトを引き継ぐ）
-2. `t3_thread_launch` が使えない場合は CLI で起動する（T3 Code 起動中かつ `t3` が PATH にある前提）:
-   ```bash
-   HANDOFF_FILE="$HOME/.claude/handoffs/<書き出したファイル名>" TITLE="<title>" bash <<'SCRIPT'
-   set -eu
-   t3 thread start . - --title "$TITLE" < "$HANDOFF_FILE"
-   SCRIPT
-   ```
-
-使わない手段:
-- `fork`・`/compact`・`delegate_task`: 今のセッションの文脈を持ち越すため
-- prompt の deep link: 長い引き継ぎを URL に載せることになるため
 
 ## memory への仕分け
 

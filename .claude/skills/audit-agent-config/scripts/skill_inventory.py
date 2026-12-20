@@ -3,7 +3,7 @@
 
 Outputs for each skill:
   - scope (own vs vendored), description character length, and markdown line counts (SKILL.md + references/*.md)
-  - invocation counts across Claude Code, Codex, and Antigravity (incl. T3 Code),
+  - invocation counts across Claude Code, Codex, and Antigravity,
     split into manual ($skill / /skill / <command-name>) and auto (Skill tool / .agents/skills SKILL.md read),
     excluding subagent sidechains and deduplicating manual+auto within the same user turn
   - references from other skills (Markdown + scripts) and repo configs (AGENTS.md, CLAUDE.md, rules, hooks)
@@ -20,7 +20,6 @@ from __future__ import annotations
 
 import argparse
 import datetime as dt
-import glob
 import json
 import re
 import sqlite3
@@ -57,8 +56,8 @@ CODEX_WRITE_TOOLS = frozenset({"apply_patch", "write_file", "edit_file"})
 AGY_USER_REQ_RE = re.compile(r"<user_request>\s*(.*?)\s*</user_request>", re.S)
 AGY_UPPER_REQ_RE = re.compile(r"<USER_REQUEST>\s*(.*?)\s*</USER_REQUEST>", re.S)
 AGY_STRIP_TAGS_RE = re.compile(
-    r"<(?:t3_code_instructions|runtime_info|ADDITIONAL_METADATA|USER_SETTINGS_CHANGE)>.*?"
-    r"</(?:t3_code_instructions|runtime_info|ADDITIONAL_METADATA|USER_SETTINGS_CHANGE)>",
+    r"<(?:runtime_info|ADDITIONAL_METADATA|USER_SETTINGS_CHANGE)>.*?"
+    r"</(?:runtime_info|ADDITIONAL_METADATA|USER_SETTINGS_CHANGE)>",
     re.S,
 )
 
@@ -96,7 +95,6 @@ def default_antigravity_roots() -> list[Path]:
     candidates = [
         home / ".gemini" / "antigravity",
         home / ".gemini" / "antigravity-cli",
-        *(Path(p) for p in sorted(glob.glob(str(home / ".t3/userdata/providers/antigravity/*/antigravity-acp")))),
     ]
     return [p for p in candidates if p.is_dir()]
 
@@ -468,10 +466,7 @@ def load_antigravity_subagents(root_dir: Path) -> set[str]:
 def clean_antigravity_user_text(raw: str) -> str:
     m = AGY_USER_REQ_RE.search(raw)
     if m:
-        inner = m.group(1).strip()
-        if "Context handoff (" in inner and "\nUser message:\n" in inner:
-            inner = inner.rsplit("\nUser message:\n", 1)[1].strip()
-        return inner
+        return m.group(1).strip()
     m_up = AGY_UPPER_REQ_RE.search(raw)
     body = m_up.group(1) if m_up else raw
     return AGY_STRIP_TAGS_RE.sub("", body).strip()
@@ -481,7 +476,7 @@ def count_antigravity_invocations(
     agy_roots: list[Path],
     known_names: set[str],
 ) -> tuple[dict[str, int], dict[str, int], dict[str, Any]]:
-    """Count Antigravity (incl. T3 Code) invocations, skipping subagent conversations."""
+    """Count Antigravity invocations, skipping subagent conversations."""
     manual = {name: 0 for name in known_names}
     auto = {name: 0 for name in known_names}
     meta = make_tool_meta(", ".join(str(r) for r in agy_roots) if agy_roots else "-")

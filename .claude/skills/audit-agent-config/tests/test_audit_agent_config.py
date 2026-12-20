@@ -489,7 +489,7 @@ class TestSkillInventory(unittest.TestCase):
                         {
                             "type": "USER_INPUT",
                             "source": "USER_EXPLICIT",
-                            "content": "<USER_REQUEST><t3_code_instructions>ignore $push</t3_code_instructions><user_request>$alpha 改善</user_request></USER_REQUEST>",
+                            "content": "<USER_REQUEST><runtime_info>ignore $push</runtime_info><user_request>$alpha 改善</user_request></USER_REQUEST>",
                         }
                     ),
                     json.dumps(
