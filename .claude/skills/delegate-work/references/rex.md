@@ -1,6 +1,6 @@
 # Rex
 
-`rex` コマンド（`launch-rex.sh` を含む）はまずサンドボックス内で実行し、`operation not permitted` やソケット接続エラーで落ちたときだけサンドボックス外で再実行する（`launch-rex.sh` の出力に `block=` があればペインは作成済みのため再実行しない）。CLI の詳細は `rex` skill と `rex --help` に従う。
+`rex` コマンド（`launch-rex.sh`・`watch-rex.sh` を含む）はまずサンドボックス内で実行し、`operation not permitted` やソケット接続エラーで落ちたときだけサンドボックス外で再実行する（`launch-rex.sh` の出力に `block=` があればペインは作成済みのため再実行しない）。CLI の詳細は `rex` skill と `rex --help` に従う。
 
 ## 起動
 
@@ -37,9 +37,19 @@
   送信後に `rex capture -b "<block>" --trim | tail -n 30` で入力が受理されて動き始めたか（入力欄に残ったままなら `rex send-key -b "<block>" enter` を 1 回だけ送る）を確認する
 - 作業中または承認・質問待ち（`state` が `working` / `blocked`、または画面上で実行中・承認ダイアログ表示中）なら、同一ファイルの競合や誤入力を避けるため新ペインも送信もせず、現在の状態をユーザーに伝えて判断を仰ぐ
 
-## 完了後
+## 見張りの終了通知が来たら
 
-完了は通知されない。ユーザーから完了を伝えられたら `rex capture -b <block> --trim --unwrap | tail -n 120`（フルスクリーン TUI で整形が崩れる場合は `--unwrap` なし）で完了報告を読み、項目ごとの対応状況を報告する。子がファイルを変更していれば差分レビューに進む。
+起動直後と追加依頼の送信直後に、次を Bash の `run_in_background: true` で実行して見張る（自分の `$REX_BLOCK` は渡さない）:
+
+```bash
+~/.claude/skills/delegate-work/scripts/watch-rex.sh "<block>"
+```
+
+終了通知が届いたら、出力の `STATE=`（と最後の `program_status` の `TITLE=`・`MSG=`）に応じて次を行う:
+
+- `done` / `idle`: `rex capture -b "<block>" --trim --unwrap | tail -n 120`（フルスクリーン TUI で整形が崩れる場合は `--unwrap` なし）で完了報告を読み、項目ごとの対応状況を報告する。子がファイルを変更していれば差分レビューに進む
+- `blocked`: 承認や質問で止まっているため、`rex capture -b "<block>" --trim | tail -n 40` で画面末尾を確認し、ユーザーにそのペインでの返事をお願いする（返事後に再開したら再度見張りを仕掛ける）
+- `gone` / `error` / `timeout`: ブロックが残っていれば `rex block call -b "<block>" process` と `rex capture -b "<block>" --trim | tail -n 60` で画面・終了状態を確かめ（既に閉じていれば `TITLE=`・`MSG=` と作業ツリーの状態を手がかりにし）、ユーザーに報告する
 
 ## 状況の確認
 
