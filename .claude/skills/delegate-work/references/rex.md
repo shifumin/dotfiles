@@ -11,11 +11,11 @@
   [--kind <codex|claude|agy>] \
   [--model <model>] \
   [--cwd <作業ディレクトリの絶対パス>] \
-  [--direction <right|down>] \
+  [--direction <right|down|tab>] \
   [-- <エージェント追加引数...>]
 ```
 
-- 省略時の既定: `--name` は依頼ファイル名から拡張子を除いて正規化したブロックラベル、`--kind` は `codex`（追加引数に承認・サンドボックス指定がなければ `--approve-for-me` を自動付与）、`--cwd` は `$PWD`、`--direction` は `right`（呼び出し元にフォーカス維持）。初期プロンプトは起動引数（`codex` / `claude` は位置引数、`agy` は `-i`）で渡される
+- 省略時の既定: `--name` は依頼ファイル名から拡張子を除いて正規化したブロックラベル、`--kind` は `codex`（追加引数に承認・サンドボックス指定がなければ `--approve-for-me` を自動付与）、`--cwd` は `$PWD`、`--direction` は `right`（呼び出し元にフォーカス維持。ユーザーが「別タブで」と言ったときは `tab` で同じセッションに新しいタブを開く）。初期プロンプトは起動引数（`codex` は位置引数、`claude` は `--` の後、`agy` は `-i`）で渡される
 - 出力はパイプで切らず、最終行の要約（`block=... label=... kind=... cwd=... direction=... status=... file=...`）から `block=`（フル ID）と `label=` を控える（以降の `rex` コマンドにはラベル重複を避けるためフル ID の `<block>` を渡す）。`status=started` でも出力の画面末尾（または `rex block call -b <block> program_status`）にフォルダ・フックの信頼確認や承認待ち（`state: "blocked"`）が出ていれば、報告時にそのペインでの確認を案内する
 - 別ブランチの既存 worktree 等で作業させる場合は `--cwd` にそのディレクトリを渡す（Codex の `workspace-write` 対象を実作業ツリーと一致させるため）。現チェックアウトは切り替えさせず、新規 worktree が要る場合のみ依頼文でリポジトリの手順に従わせる
 - 非ゼロ終了時は開いたブロックを勝手に閉じず、次で対処する:
