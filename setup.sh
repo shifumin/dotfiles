@@ -17,7 +17,6 @@ dir_links=(
   ".config/ghostty"
   ".config/sheldon"
   ".config/karabiner"
-  ".tmuxinator"
 )
 
 # ── ファイル単位のシンボリックリンク ──
@@ -35,7 +34,6 @@ file_links=(
   ".pryrc"
   ".rspec"
   ".tigrc"
-  ".tmux.conf"
   ".zprofile"
   ".zshrc"
   ".zshrc.alias"
