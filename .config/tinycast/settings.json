@@ -15,6 +15,17 @@
     "iconStyle": "system",
     "interfaceSize": "standard",
     "compactMode": false,
+    "widgets": {
+      "cards": [],
+      "hidden": false,
+      "hideTitles": false,
+      "zones": [
+        "Europe/London",
+        "Asia/Tokyo",
+        "America/New_York"
+      ]
+    },
+    "widgetFlight": null,
     "compactBarCommands": [
       "command:clipboard-history",
       "command:search-emoji",
@@ -120,11 +131,6 @@
         "alias": null,
         "showInLauncher": true
       },
-      "com.mitchellh.ghostty": {
-        "shortcut": "option+g",
-        "alias": null,
-        "showInLauncher": true
-      },
       "com.openai.codex": {
         "shortcut": "option+h",
         "alias": null,
@@ -135,8 +141,8 @@
         "alias": null,
         "showInLauncher": true
       },
-      "com.t3tools.t3code": {
-        "shortcut": "option+t",
+      "com.superlogical.rex": {
+        "shortcut": "option+r",
         "alias": null,
         "showInLauncher": true
       },
@@ -193,11 +199,11 @@
     "enabled": false
   },
   "ai": {
-    "enabled": false,
+    "enabled": true,
     "webSearch": false,
     "choices": true,
     "expandsReasoning": false,
-    "usageMenuBar": false,
+    "usageMenuBar": true,
     "usageAlerts": true,
     "systemPrompt": "",
     "systemPromptEnabled": true,
@@ -327,6 +333,7 @@
     }
   },
   "emoji": {
+    "enabled": true,
     "skinTone": "none",
     "gridColumns": 8,
     "commands": {}
