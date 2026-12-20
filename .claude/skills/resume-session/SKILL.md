@@ -50,7 +50,7 @@ PR 番号やチケットキー（`PROJ-123`）など識別性の高い語を優�
      ```bash
      ~/.claude/skills/resume-session/scripts/open-in-rex.sh --tool <claude|codex> --id <id> --cwd <検索結果の cwd>
      ```
-     - `--direction right|down`・`--no-focus` の扱いは上と同じ。出力はパイプで切らない（最終行の `block=...` が要約）
+     - 既定は右に分割。向き指定があれば `--direction right|down`、フォーカス維持の希望があれば `--no-focus` を付ける。出力はパイプで切らない（最終行の `block=...` が要約）
      - 成功時は画面末尾で再開を確認し、ツール・セッション ID・ブロック ID と何をしていたセッションかを 1〜2 文で報告する。起動失敗や画面エラー時は、開いたブロックを勝手に閉じずブロック ID・エラー内容・画面末尾を報告する
    - どちらでもない場合（T3 Code からのフォールバック含む）は開かず、再開コマンド（`claude --resume <id>` / `codex resume <id>`。`cwd` が違えば `cd '<cwd>' && ` を前に付ける）を伝える
 
