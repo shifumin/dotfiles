@@ -50,7 +50,7 @@
 - `done` / `idle`: `rex capture -b "<block>" --trim --unwrap | tail -n 120`（フルスクリーン TUI で整形が崩れる場合は `--unwrap` なし）で完了報告を読み、項目ごとの対応状況を報告する。子がファイルを変更していれば差分レビューに進む。読み終えたら委譲で開いたものを閉じ、閉じたことと「追加指示が要れば `resume-session` で開き直せる」ことを報告に添える:
   - `direction=tab` で `rex block ls -w "<window>" -q --short=false` が `<block>` だけなら `rex window close "<window>"`（`window=unknown` なら `rex block inspect "<block>" --json` の `.block.window_id` を使う）
   - それ以外（分割ペイン、またはタブに他のブロックがある）は `rex block close "<block>"`
-  - 閉じるのはこの分岐だけ。`blocked`・`gone`・`error`・`timeout` のときと、自分の `$REX_BLOCK` を含むタブや委譲で開いていないブロックは閉じない
+  - 閉じるのはこの分岐だけ。`blocked`・`gone`・`error`・`timeout` のときと、自分の `$REX_BLOCK` を含むタブや委譲で開いていないブロックは閉じない。読んだ画面の入力欄に文字が残っていれば、ユーザーが続きを打ちかけているため閉じずにその旨を伝える（未送信の入力は `resume-session` でも戻らない）
 - `blocked`: 承認や質問で止まっているため、`rex capture -b "<block>" --trim | tail -n 40` で画面末尾を確認し、ユーザーにそのペインでの返事をお願いする（返事後に再開したら再度見張りを仕掛ける）
 - `gone` / `error` / `timeout`: ブロックが残っていれば `rex block call -b "<block>" process` と `rex capture -b "<block>" --trim | tail -n 60` で画面・終了状態を確かめ（既に閉じていれば `TITLE=`・`MSG=` と作業ツリーの状態を手がかりにし）、ユーザーに報告する
 
