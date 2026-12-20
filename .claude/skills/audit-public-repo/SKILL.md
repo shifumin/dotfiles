@@ -16,8 +16,8 @@ description: "公開リポジトリのファイル内容と Git 履歴（コミ�
 | 引数なし / `full` | 全量監査（既定） | tracked ＋ `.gitignore` 外の untracked ＋ 全 Git 履歴（全ブランチ・タグ） |
 | `unpushed` | 未 push 監査 | ワーキングツリー変更（staged / unstaged / untracked）＋ `'@{upstream}..HEAD'` |
 | `diff` | 差分監査 | ワーキングツリー変更（staged / unstaged / untracked）のみ |
-| `staged` | コミット前ゲート | staged diff の追加行・新規ステージ済み危険ファイルのみ（Critical または PUBLIC/UNKNOWN 時の denylist 一致で exit 1） |
-| `pre-push` | push 前ゲート | `pre-push` フック（`~/.config/git/hooks/pre-push`）から呼ばれ、push 対象の未リモートコミット（追加行・追加ファイル名・コミットメッセージ・ref 名）を検査（Critical または PUBLIC/UNKNOWN 時の denylist 一致で exit 1） |
+| `staged` | コミット前ゲート | staged diff の追加行・新規ステージ済み危険ファイルのみ（Critical 検出で exit 1） |
+| `pre-push` | push 前ゲート | `pre-push` フック（`~/.config/git/hooks/pre-push`）から呼ばれ、push 対象の未リモートコミット（追加行・追加ファイル名・コミットメッセージ）を検査（Critical 検出で exit 1） |
 | `<rev>..<rev>` / `<rev>` | 範囲監査 | 指定リビジョン範囲のコミット履歴 |
 
 - `.gitignore` 対象は現行ツリーでは除外し、過去履歴への混入のみ検出する
@@ -25,9 +25,8 @@ description: "公開リポジトリのファイル内容と Git 履歴（コミ�
 
 ## 設定ファイルとマスク原則
 
-- **Denylist**: `~/.config/push-denylist.txt`（`~/.config/git/hooks/pre-push` と共通、1 行 1 語・大文字小文字無視・`#` コメント可）。未作成なら警告を出しつつ検査を続行し、レポートで作成フォーマットを案内する
 - **Allowlist（任意）**: `~/.config/public-audit-allowlist.txt`（1 行 1 ルール、`#` コメント可）。完全・部分一致リテラルのほか `re:<正規表現>`、`path:<glob>`、リポジトリ限定プレフィックス `repo:<owner/repo> <ルール>` に対応
-- **マスク原則**: 検出した秘匿情報・個人情報・denylist 一致語は、チャット・レポートに生出力しない。必ず先頭・末尾だけ残した伏せ字マスク（例: `ghp_****abcd`, `ab****@ex****.com`）と、ファイル・行・コミット SHA で特定できるように報告する
+- **マスク原則**: 検出した秘匿情報・個人情報・業務情報は、チャット・レポートに生出力しない。必ず先頭・末尾だけ残した伏せ字マスク（例: `ghp_****abcd`, `ab****@ex****.com`）と、ファイル・行・コミット SHA で特定できるように報告する
 
 ## 処理フロー
 
@@ -42,7 +41,7 @@ description: "公開リポジトリのファイル内容と Git 履歴（コミ�
 
 機械スキャンが検査する対象:
 - 秘匿情報: 秘密鍵ヘッダ、主要サービスのトークン/API キー、JWT、認証情報付き URL、高エントロピーのシークレット代入、危険ファイル（`.env*`・鍵ファイル・資格情報 JSON 等、現行および削除済み履歴）
-- 個人情報・業務情報: `~/.config/push-denylist.txt` 一致（ファイル・diff・コミットメッセージ・ブランチ/タグ名）、非 noreply メールアドレス（本文＋Git Author/Committer メタデータ）、携帯番号パターン、社内ドメイン/ワークスペース URL、プライベート IP
+- 個人情報・業務情報: 非 noreply メールアドレス（本文＋Git Author/Committer メタデータ）、携帯番号パターン、社内ドメイン/ワークスペース URL、プライベート IP
 - ローカル固有情報: `/Users/<name>`・`/home/<name>`・`C:\Users\<name>` 絶対パス（リポジトリ owner の公開ハンドル一致は `Low`、不一致は `High`）、`.DS_Store` 等の OS ゴミファイル
 
 出力件数が多く省略表示が出た場合は `--format json` で詳細を取得する。
@@ -65,15 +64,14 @@ description: "公開リポジトリのファイル内容と Git 履歴（コミ�
 | 重大度 | 基準 |
 |---|---|
 | **Critical** | トークン・API キー・秘密鍵・パスワード・認証付き URL・`.env` 等の資格情報ファイル（現行・履歴問わず） |
-| **High** | 個人情報（本名・個人メール・電話番号等）・業務情報（会社名・社内 URL/ID・denylist 一致）・非 noreply の Git メタデータメール・公開ハンドルと異なるローカルユーザー名パス |
+| **High** | 個人情報（本名・個人メール・電話番号等）・業務情報（会社名・社内 URL/ID 等）・非 noreply の Git メタデータメール・公開ハンドルと異なるローカルユーザー名パス |
 | **Medium** | プライベート IP・社内ドメイン候補・履歴上の要注意ファイル（`.sqlite`/`.dump`/`.bak` 等）・文脈上グレーな記述 |
 | **Low / Info** | 公開ハンドルと一致するローカル絶対パス（`/Users/<owner>/...`）・`.DS_Store` 等の無害なゴミ・誤検知候補 |
 
 レポートに含める項目:
-1. 監査メタ情報（リポジトリ、`visibility`、スコープ、走査コミット数・ファイル数、denylist の読み込み状況）
+1. 監査メタ情報（リポジトリ、`visibility`、スコープ、走査コミット数・ファイル数）
 2. 重大度別の検出一覧（種別 / 現行 or 履歴 / 場所（パス:行 or SHA） / マスク済み検出値 / 推奨対応）
 3. 未精査範囲（バイナリや対象外とした範囲があれば明記）
-4. denylist 未作成時の作成案内（例: `~/.config/push-denylist.txt` に 1 行 1 語で本名・会社名・社内ドメイン等を記載）
 
 Critical / High / Medium が 0 件なら、確認済み範囲と Low/Info（あれば）を簡潔に報告して終了する。
 
