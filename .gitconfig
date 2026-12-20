@@ -67,7 +67,6 @@
   co  = checkout
   cb  = checkout -b         # branch切ってcheckoutする
   ct  = checkout --track    # remoteのbranchを追跡
-  cd  = checkout develop
 
   # comit
   c   = commit
@@ -193,8 +192,6 @@
   modified = "!f() { git diff $1..$1\\^ --name-only | xargs sh -c 'vim "$@" < /dev/tty' - ;}; f"
   # cherr -vで出てくる;commitから#1234なチケット番号を切り出す
   cherry-ticket-numbers = "!f() { git cherry -v "$@" | cut -b 44- | awk 'match($0, /#[0-9]+/) {print substr($0, RSTART, RLENGTH)}' | sort -u ;}; f"
-  # cherr -vに含まれるチケットを列挙する
-  cherry-tickets = "!f() { git cherry -v "$@" | cut -b 44- | awk 'match($0, /#[0-9]+/) {print substr($0, RSTART+1, RLENGTH-1)}' | sort -u | xargs git issue --oneline  ;}; f"
   # colorized cheery -v
   cch= "!f() { git cherry -v "$@" | awk '{ if($1 == \"+\"){ color = \"green\" } if($1 == \"-\"){ color = \"red\" } cmd = \"git show --date=short --no-notes --pretty=format:\\047%C\" color $1 \" %h %Cgreen%cd %Cblue%cn%x09%Creset%s\\047 --summary \" $2; cmd | getline t; close(cmd); print t }' ;}; f"
 
@@ -204,21 +201,6 @@
   sm = submodule
 
   chpk = cherry-pick
-
-  # git-flow関連
-  ff  = flow feature
-  ffl = flow feature list
-  ffs = flow feature start
-  fff = flow feature finish
-  ffc = flow feature checkout
-  ffp = flow feature publish
-  fr  = flow release
-  fh  = flow hotfix
-  fhl = flow hotfix list
-  fhs = flow hotfix start
-  fhf = flow hotfix finish
-  fhp = flow hotfix publish
-  fs  = flow support
 
   fizzbuzz = "!f() { seq "$@" | awk '$0=NR%15?NR%5?NR%3?$0:\"Fizz\":\"Buzz\":\"FizzBuzz\"' ;}; f"
 
