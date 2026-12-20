@@ -1,12 +1,13 @@
 #!/usr/bin/env bash
-# Split the calling Rex pane and start an interactive agent with an initial brief prompt.
+# Start an interactive agent with an initial brief prompt in a new Rex pane (split) or tab.
 #
-# Usage: launch-rex.sh <brief-file> [--name <slug>] [--kind <codex|claude|agy>] [--model <model>] [--cwd <dir>] [--direction right|down] [-- <agent-arg>...]
+# Usage: launch-rex.sh <brief-file> [--name <slug>] [--kind <codex|claude|agy>] [--model <model>] [--cwd <dir>] [--direction right|down|tab] [-- <agent-arg>...]
 #   --name       block label slug (sanitized to [a-z][a-z0-9_-]{0,31}; default: brief filename stem)
 #   --kind       agent CLI to launch: codex, claude, or agy (default: codex)
 #   --model      model name passed via --model <model> to the agent CLI
 #   --cwd        working directory for the new pane (default: $PWD)
-#   --direction  split direction: right or down (default: right; focus stays in the calling pane)
+#   --direction  right or down splits the calling pane; tab opens a new tab (window) in the same session
+#                (default: right; focus stays in the calling pane)
 #
 # For --kind codex, prepends --approve-for-me unless custom approval/sandbox flags are passed after --.
 # Rejects unsafe sandbox/permission bypass flags.
@@ -15,7 +16,7 @@ set -euo pipefail
 
 usage() {
   cat >&2 <<'EOF'
-Usage: launch-rex.sh <brief-file> [--name <slug>] [--kind <codex|claude|agy>] [--model <model>] [--cwd <dir>] [--direction right|down] [-- <agent-arg>...]
+Usage: launch-rex.sh <brief-file> [--name <slug>] [--kind <codex|claude|agy>] [--model <model>] [--cwd <dir>] [--direction right|down|tab] [-- <agent-arg>...]
 EOF
   exit 2
 }
@@ -79,7 +80,7 @@ while (($# > 0)); do
       shift 2
       ;;
     -h|--help)
-      sed -n '2,13p' "$0"
+      sed -n '2,14p' "$0"
       exit 0
       ;;
     --)
@@ -109,8 +110,8 @@ case "$kind" in
     exit 2
     ;;
 esac
-if [[ "$direction" != "right" && "$direction" != "down" ]]; then
-  echo "Invalid --direction: $direction (expected right or down)" >&2
+if [[ "$direction" != "right" && "$direction" != "down" && "$direction" != "tab" ]]; then
+  echo "Invalid --direction: $direction (expected right, down, or tab)" >&2
   exit 2
 fi
 
@@ -198,8 +199,12 @@ if ((extra_len > 0)); then
   done
 fi
 case "$kind" in
-  codex|claude)
+  codex)
     agent_cmd+=("$prompt_text")
+    ;;
+  claude)
+    # "--" keeps variadic options such as --add-dir from swallowing the prompt
+    agent_cmd+=("--" "$prompt_text")
     ;;
   agy)
     agent_cmd+=("-i" "$prompt_text")
@@ -207,19 +212,19 @@ case "$kind" in
 esac
 
 case "$direction" in
-  right) rex_split="right" ;;
-  down) rex_split="below" ;;
+  right) rex_args=(split -b "$REX_BLOCK" --split right) ;;
+  down) rex_args=(split -b "$REX_BLOCK" --split below) ;;
+  tab) rex_args=(run -s "$REX_BLOCK") ;;
 esac
+rex_args+=(-c "$cwd" --interactive --label "$label" --focus=false --json -- "${agent_cmd[@]}")
 
-split_args=(split -b "$REX_BLOCK" --split "$rex_split" -c "$cwd" --interactive --label "$label" --focus=false --json -- "${agent_cmd[@]}")
-
-split_out=$(rex "${split_args[@]}" 2>&1) || {
-  printf 'rex split failed:\n%s\n' "$split_out" >&2
+split_out=$(rex "${rex_args[@]}" 2>&1) || {
+  printf 'rex %s failed:\n%s\n' "${rex_args[0]}" "$split_out" >&2
   exit 1
 }
 block=$(printf '%s\n' "$split_out" | jq -r '.block_ids[0] // empty' 2>/dev/null || true)
 if [[ -z "$block" ]]; then
-  printf 'Failed to parse block_id from rex split:\n%s\n' "$split_out" >&2
+  printf 'Failed to parse block_id from rex %s:\n%s\n' "${rex_args[0]}" "$split_out" >&2
   exit 1
 fi
 
