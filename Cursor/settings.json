@@ -6,7 +6,6 @@
   "editor.fontSize": 14,
   "editor.formatOnSave": false,
   "editor.pasteAs.enabled": false,
-  "terminal.external.osxExec": "iTerm.app",
   "terminal.integrated.env.osx": {
     "DISABLE_SPRING": "1"
   },
