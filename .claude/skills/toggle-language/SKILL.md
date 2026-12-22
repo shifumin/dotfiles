@@ -15,22 +15,14 @@ description: "Claude Code のペルソナ（Output Style）を全プロジェク
    ```bash
    bash <SKILL_DIR>/scripts/toggle.sh
    ```
-   - symlink 保持のため `readlink -f` で実体を解決し、`mktemp` + `command mv -f` で原子的に書き換える
-   - バックアップ先は `~/.claude/.outputstyle_backup`（1 行プレーンテキスト）
-   - `ERROR: SETTINGS_NOT_FOUND` / `ERROR: NO_BACKUP` は仕様どおり exit 1 で終了するため、リトライせず標準出力の文字列で分岐して報告する
+2. 標準出力に応じて報告する。`ERROR:` のときは exit 1 で終わり、`settings.json` は変更されていない:
 
-2. 標準出力に応じて報告する:
-
-| 出力 | 報告内容 |
+| 出力 | 対応 |
 |---|---|
-| `TOGGLED: OFF (backup: {value})` | `outputStyle ({value}) を OFF にしました。次のメッセージから素の Claude Code に戻ります。` |
-| `TOGGLED: ON (restored: {value})` | `outputStyle ({value}) を ON に戻しました。次のメッセージから反映されます。` |
-| `ERROR: SETTINGS_NOT_FOUND` | `~/.claude/settings.json` が見つからないため、Claude Code の初期設定を案内 |
-| `ERROR: NO_BACKUP` | 下記の手順を案内 |
-| その他のエラー（`jq` 失敗等） | `settings.json` の JSON 形式を確認するよう案内 |
-
-### `ERROR: NO_BACKUP` 時の案内
-
-1. `outputStyle` 未設定（OFF）状態から ON へ戻そうとしたがバックアップが存在しない旨を伝える
-2. 元の設定値が分かる場合: `~/.claude/settings.json` に `outputStyle` を手動追加すれば次回以降トグル可能
-3. 不要な場合: すでにペルソナなし状態のため追加操作は不要
+| `TOGGLED: OFF (backup: {value})` | `{value}` を OFF にし、次のメッセージから素の Claude Code に戻ると伝える |
+| `TOGGLED: ON (restored: {value})` | `{value}` を ON に戻し、次のメッセージから反映されると伝える |
+| `ERROR: NOT_WRITABLE ({path})` | Claude Code の Bash サンドボックス内では書き込めないため、サンドボックス外で再実行する。外でも出る場合は `{path}` の権限を確認するよう案内 |
+| `ERROR: NO_BACKUP` | すでに OFF で、戻す値の記録もないと伝える。ON にしたい場合は `~/.claude/settings.json` に `"outputStyle": "<スタイル名>"` を追加するよう案内 |
+| `ERROR: INVALID_JSON ({path})` | 標準エラーの `jq` の出力を添えて、JSON の修正を案内 |
+| `ERROR: SETTINGS_NOT_FOUND` / `NOT_READABLE` / `JQ_NOT_FOUND` | 設定ファイルの有無／読み取り権限／`jq` のインストールを確認するよう案内 |
+| 上記以外の失敗 | 標準エラーの内容をそのまま伝える |
