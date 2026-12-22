@@ -1,11 +1,13 @@
 ---
 name: toggle-language
-description: "Claude Code のペルソナ（Output Style）を ON/OFF トグルする。「outputStyleトグル」「ペルソナ切り替え/オフ/オン」「キャラ設定をオフ」「素のClaude Codeに戻して」「toggle language」等で使用。language キー（応答言語）は変更しない。"
+description: "Claude Code のペルソナ（Output Style）を全プロジェクト一括で ON/OFF トグルする。「outputStyleトグル」「ペルソナ切り替え/オフ/オン」「キャラ設定をオフ」「素のClaude Codeに戻して」「toggle language」等で使用。language キー（応答言語）は変更しない。"
 ---
 
 # Output Style トグル
 
-`~/.claude/settings.json` の `outputStyle` キーを ON/OFF で切り替える（`language` キーは変更しないため、日本語応答は維持される）。反映は次の Claude Code セッションから。
+`~/.claude/settings.json` の `outputStyle` キーを外す／戻すことで、全プロジェクトのペルソナを切り替える。実行中の Claude Code セッションにも次のメッセージから反映される。
+
+1 つのプロジェクトだけ変えたい場合は、組み込みの `/output-style <スタイル名>` を案内する（保存先はそのプロジェクトの `.claude/settings.local.json`）。プロジェクト側に `outputStyle` があるとそちらが優先され、このトグルは効かない。
 
 ## 手順
 
@@ -21,8 +23,8 @@ description: "Claude Code のペルソナ（Output Style）を ON/OFF トグル�
 
 | 出力 | 報告内容 |
 |---|---|
-| `TOGGLED: OFF (backup: {value})` | `outputStyle ({value}) を OFF にしました。次のセッションから素の Claude Code に戻ります。` |
-| `TOGGLED: ON (restored: {value})` | `outputStyle ({value}) を ON に戻しました。次のセッションから反映されます。` |
+| `TOGGLED: OFF (backup: {value})` | `outputStyle ({value}) を OFF にしました。次のメッセージから素の Claude Code に戻ります。` |
+| `TOGGLED: ON (restored: {value})` | `outputStyle ({value}) を ON に戻しました。次のメッセージから反映されます。` |
 | `ERROR: SETTINGS_NOT_FOUND` | `~/.claude/settings.json` が見つからないため、Claude Code の初期設定を案内 |
 | `ERROR: NO_BACKUP` | 下記の手順を案内 |
 | その他のエラー（`jq` 失敗等） | `settings.json` の JSON 形式を確認するよう案内 |
