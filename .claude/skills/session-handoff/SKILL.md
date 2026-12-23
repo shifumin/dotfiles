@@ -83,14 +83,13 @@ description: 現在のセッションを次のセッション向けの引き継�
 
 `test "${HERDR_ENV:-}" = 1` が成り立つときだけ行う。`herdr` の詳細なコマンド仕様は `herdr` skill と `herdr --help` に従う。
 
-1. `herdr pane layout --pane "$HERDR_PANE_ID"` を実行して分割方向を決め（横に広ければ `right`、縦に長いか狭ければ `down`）、起動スクリプトを実行する。どちらもサンドボックス内で動く（`settings.json` で Herdr のソケットを許可済み）。`PermissionDenied` で落ちたときだけサンドボックス外で再実行する:
+1. 起動スクリプトを実行する。サンドボックス内で動く（`settings.json` で Herdr のソケットを許可済み）。`PermissionDenied` で落ちたときだけサンドボックス外で再実行する:
    ```bash
    ~/.claude/skills/session-handoff/scripts/launch-herdr.sh \
      "$HOME/.claude/handoffs/<ファイル名>" \
-     --kind <実行中のエージェント種別> \
-     --direction <right|down>
+     --kind <実行中のエージェント種別>
    ```
-   `<実行中のエージェント種別>` は `herdr agent start --kind` の値（例: Claude Code なら `claude`、Codex なら `codex`、Gemini なら `gemini`）。省略時は現在の pane から自動取得を試みる。
+   `<実行中のエージェント種別>` は `herdr agent start --kind` の値（例: Claude Code なら `claude`、Codex なら `codex`、Gemini なら `gemini`）。省略時は現在の pane から自動取得を試みる。既定は右に分割し、向き指定があるときだけ `--direction right|down` を付ける。
    出力はパイプで切らない（最終行の `pane=... agent=...` が要約）。
 2. `agent read` 出力で次セッションが指示待ちになったことを確認し、pane ID・エージェント名・ファイルパスを報告する。次セッションの応答に誤った前提や却下済みの案があれば、ユーザーに伝言させず `herdr agent prompt` で訂正を送ってから報告する
 3. `agent prompt` が `timeout` や `agent_prompt_stalled` を返しても届いている可能性があるため再送せず、`agent read` の出力で確認する

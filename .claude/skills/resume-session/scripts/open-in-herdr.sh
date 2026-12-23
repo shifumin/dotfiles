@@ -3,7 +3,7 @@
 #
 # Usage: open-in-herdr.sh --tool claude|codex --id SESSION_ID [--cwd DIR] [--direction right|down] [--no-focus]
 #   --cwd        directory to resume in (use the session's own cwd; default: $PWD)
-#   --direction  split direction; default picks right for a wide pane, down otherwise
+#   --direction  split direction (default: right)
 #   --no-focus   keep focus in the calling pane
 #
 # Runs inside the sandbox when the Herdr socket is allowed; retry outside only on PermissionDenied.
@@ -26,7 +26,7 @@ normalize_dir() {
 tool=""
 id=""
 cwd="$PWD"
-direction=""
+direction="right"
 focus=1
 while (($#)); do
   case "$1" in
@@ -63,7 +63,7 @@ case "$tool" in
 esac
 
 [[ "$id" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || { echo "invalid --id: $id" >&2; exit 2; }
-if [[ -n "$direction" && "$direction" != "right" && "$direction" != "down" ]]; then
+if [[ "$direction" != "right" && "$direction" != "down" ]]; then
   echo "invalid --direction: $direction (expected right or down)" >&2
   exit 2
 fi
@@ -74,23 +74,6 @@ command -v jq >/dev/null 2>&1 || { echo "jq is required" >&2; exit 1; }
 
 cwd=$(normalize_dir "$cwd")
 [[ -d "$cwd" ]] || { echo "cwd does not exist: $cwd" >&2; exit 1; }
-
-if [[ -z "$direction" ]]; then
-  if [[ -n "${HERDR_PANE_ID:-}" ]]; then
-    layout_out=$(herdr pane layout --pane "$HERDR_PANE_ID" 2>&1) || {
-      printf 'herdr pane layout failed:\n%s\n' "$layout_out" >&2
-      exit 1
-    }
-    # Terminal cells are about twice as tall as wide, so compare width against 2x height.
-    direction=$(printf '%s\n' "$layout_out" | jq -r --arg p "$HERDR_PANE_ID" '
-      (.result.layout.panes // [])[] | select(.pane_id == $p) | .rect
-      | if .width >= 2 * .height then "right" else "down" end' | head -n1)
-  fi
-  if [[ "$direction" != "right" && "$direction" != "down" ]]; then
-    echo "could not determine split direction; pass --direction right|down" >&2
-    exit 1
-  fi
-fi
 
 split_args=(pane split --current --direction "$direction" --cwd "$cwd")
 ((focus)) || split_args+=(--no-focus)

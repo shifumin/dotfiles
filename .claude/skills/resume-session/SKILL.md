@@ -29,7 +29,7 @@ PR 番号やチケットキー（`PROJ-123`）など識別性の高い語を優�
      ```bash
      ~/.claude/skills/resume-session/scripts/open-in-herdr.sh --tool <claude|codex> --id <id> --cwd <検索結果の cwd>
      ```
-     - 向き指定があれば `--direction right|down`、フォーカス維持の希望があれば `--no-focus` を付ける（既定は横長なら右・縦長なら下、新ペインへフォーカス移動）
+     - 既定は右に分割し、新ペインへフォーカスを移す。向き指定があれば `--direction right|down`、フォーカス維持の希望があれば `--no-focus` を付ける
      - 出力はパイプで切らない（最終行の `pane=... agent=...` が要約）
      - 成功時は画面末尾で再開を確認し、ツール・セッション ID・pane ID・エージェント名と何をしていたセッションかを 1〜2 文で報告する。起動失敗や画面エラー時は、開いたペインを勝手に閉じず pane ID・エラー内容・画面末尾を報告する
    - それ以外で `test -n "${REX_BLOCK:-}"` が成り立てば実行する（Rex 内で Herdr を動かしている場合は上の Herdr を優先）。まずサンドボックス内で実行し、`operation not permitted` やソケット接続エラーで落ちたときだけサンドボックス外で再実行する:

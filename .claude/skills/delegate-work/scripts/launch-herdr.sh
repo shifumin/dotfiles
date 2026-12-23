@@ -5,7 +5,7 @@
 #   --name       agent name slug (sanitized to [a-z][a-z0-9_-]{0,31}; default: brief filename stem)
 #   --kind       Herdr agent kind (default: codex)
 #   --cwd        working directory for the new pane (default: $PWD)
-#   --direction  split direction; default picks right for a wide pane (width >= 2 * height), down otherwise
+#   --direction  split direction (default: right)
 #
 # For --kind codex, prepends --approve-for-me unless custom approval/sandbox flags are passed after --.
 # Rejects unsafe sandbox/permission bypass flags.
@@ -54,7 +54,7 @@ brief_file=""
 raw_name=""
 kind="codex"
 cwd="$PWD"
-direction=""
+direction="right"
 extra_args=()
 
 while (($# > 0)); do
@@ -104,7 +104,7 @@ done
 
 [[ -n "$brief_file" ]] || usage
 [[ "$kind" =~ ^[a-z][a-z0-9_-]*$ ]] || { echo "Invalid --kind: $kind" >&2; exit 2; }
-if [[ -n "$direction" && "$direction" != "right" && "$direction" != "down" ]]; then
+if [[ "$direction" != "right" && "$direction" != "down" ]]; then
   echo "Invalid --direction: $direction (expected right or down)" >&2
   exit 2
 fi
@@ -187,31 +187,6 @@ if ((extra_len > 0)); then
   for a in "${extra_args[@]}"; do
     agent_args+=("$a")
   done
-fi
-
-if [[ -z "$direction" ]]; then
-  if [[ -n "${HERDR_PANE_ID:-}" ]]; then
-    layout_out=$(herdr pane layout --pane "$HERDR_PANE_ID" 2>&1) || {
-      printf 'herdr pane layout failed:\n%s\n' "$layout_out" >&2
-      exit 1
-    }
-    # Terminal cells are about twice as tall as wide, so compare width against 2x height.
-    direction=$(printf '%s\n' "$layout_out" | jq -r --arg p "$HERDR_PANE_ID" '
-      (.result.layout.panes // [])[] | select(.pane_id == $p) | .rect
-      | if .width >= 2 * .height then "right" else "down" end' | head -n1)
-  else
-    layout_out=$(herdr pane layout --current 2>&1) || {
-      printf 'herdr pane layout failed:\n%s\n' "$layout_out" >&2
-      exit 1
-    }
-    direction=$(printf '%s\n' "$layout_out" | jq -r '
-      ((.result.layout.panes // []) | (map(select(.focused == true)) + .)[0]) | .rect // empty
-      | if .width >= 2 * .height then "right" else "down" end' | head -n1)
-  fi
-  if [[ "$direction" != "right" && "$direction" != "down" ]]; then
-    echo "Could not determine split direction; pass --direction right|down" >&2
-    exit 1
-  fi
 fi
 
 split_out=$(herdr pane split --current --direction "$direction" --cwd "$cwd" --no-focus 2>&1) || {
