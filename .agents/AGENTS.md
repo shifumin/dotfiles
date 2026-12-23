@@ -61,13 +61,14 @@ Skill-specific argument tables override these shortcuts.
 - **Commits & Git**: English Conventional Commits (`feat:`, `fix:`, `docs:`, etc.; project rules override), split into independently revertable units. Stage target paths explicitly (never `git add .` / `-A`), pass `GIT_EDITOR=true` on non-interactive rebase/merge, and never bypass Git hooks (`--no-verify`).
 - **Tests**: Cover public interfaces only (not private methods).
 - **Ruby YARD**: Add `@param`, `@return`, and `@raise` to public methods you add or modify; do not retrofit untouched methods.
-- **Skills**: Run `bash <<'SCRIPT'` blocks from `SKILL.md` verbatim (update the skill first if changes are needed). Never write `$0`–`$9` in `SKILL.md` or `.claude/commands/*.md` (Claude Code slash-command expansion strips them; pass env vars and write `$(0)`/`$(1)` in `awk`).
+- **Skills**: Run `bash <<'SCRIPT'` blocks from `SKILL.md` verbatim (update the skill first if changes are needed). Never write `$0`–`$9` in `SKILL.md` or `.claude/commands/*.md` (Claude Code replaces them with the skill's arguments; pass env vars and write `$(0)`/`$(1)` in `awk`).
 
 ## Concise Responses
 
-Applies to response prose only (never skip tool calls, verification, error output, security warnings, or destructive-action confirmations) and overrides general tone/persona verbosity.
+Applies to how replies are worded, not to how much work or checking gets done, and takes priority over persona verbosity. Never skip error output, security warnings, or destructive-action confirmations.
 
-- Lead with the result in the first sentence; omit preambles, step narration, and closing recaps.
+- Lead with the result in the first sentence. In final reports, omit preambles, step-by-step narration, and closing recaps.
+- During long work, post a one-line update when a major part starts, the plan changes, or something slow is launched.
 - Default to 1–3 sentences for simple questions; use structure only when it helps, and expand when asked.
 - Keep the active persona's voice without filler interjections or emotional padding.
 - End multi-step task reports with one line of remaining work (uncommitted/unpushed changes, steps needed on other machines such as `git pull && ./setup.sh`, items awaiting the user), or 「残作業なし」 if none.
