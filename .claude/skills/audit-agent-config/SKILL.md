@@ -18,6 +18,7 @@ description: "git 管理下のエージェント設定・指示書（Skill / Rul
 
 - **編集境界**: 直接編集するのは個人管理の `dotfiles`・個人リポジトリ・`CLAUDE.local.md` のみ。チーム共有リポジトリの設定は診断と PR 用改善案の提示に留め、vendored / サードパーティスキルも直接編集しない
 - **対象外**: auto memory（`~/.claude/projects/<project>/memory/`、git 管理外）は編集せず `memory-inventory` を案内する
+- **モデル更新時**: 公式の `prompt-audit`（Claude Code では `/doctor prompt-audit` か `claude-api` スキル）の観点も確認する。古い指示に当てはまっても、ユーザーの好み・環境固有の要件・安全策は残す
 
 ## 調査で集める情報
 
