@@ -1,6 +1,6 @@
 ---
 name: reorganize-commits
-description: "ブランチのコミット履歴をレビューしやすい「独立して revert できる意図」単位へ再構成し、backup ブランチと tree 一致検証のうえ承認後に force-with-lease push する。「コミット整理/まとめ」「履歴を綺麗に」「squash」「分け直して」「reorganize-commits」等で使用。対象外: 未コミット変更の新規コミットや既存履歴のそのまま push。"
+description: "ブランチのコミット履歴をレビューしやすい「独立して revert できる意図」単位へ再構成し、backup ブランチと tree 一致検証のうえ force-with-lease push のコマンドを提示する。「コミット整理/まとめ」「履歴を綺麗に」「squash」「分け直して」「reorganize-commits」等で使用。対象外: 未コミット変更の新規コミットや既存履歴のそのまま push。"
 ---
 
 # コミット履歴の再構成
@@ -22,6 +22,7 @@ git status --porcelain -uno 2>/dev/null
 
 - 追跡済みファイルに出力があれば中断し、`git stash` またはコミット後に再実行してもらう（`-uno` は無関係な未追跡ファイル無視、`2>/dev/null` は読み取り不可ファイル `.pem`/`.key` のエラー抑止）。
 - 引数で別 PR 番号・URL が渡された場合は勝手に切り替えず、`gh pr checkout <番号>` で切り替えてよいか確認する。
+- ブランチが決まったら `git fetch --prune origin` を単独のコマンドで実行し、失敗したら止める（手順 2・4 は、ここで取得したリモートの状態で判定する。Claude Code では、ほかのコマンドとつなぐとサンドボックス内で SSH が失敗する）。
 
 ## 2. base を決める
 
@@ -42,7 +43,6 @@ if [ -z "$BASE_REF" ]; then
 fi
 [ -n "$BASE_REF" ] || { echo "base ブランチを特定できません"; exit 1; }
 
-git fetch origin "$BASE_REF"
 BASE=$(git merge-base HEAD "origin/$BASE_REF")
 echo "base: $BASE_REF ($BASE)"
 git log --oneline --no-merges "$BASE..HEAD"
@@ -69,8 +69,7 @@ gh api "repos/{owner}/{repo}/pulls/$(gh pr view --json number -q .number)/commen
 BACKUP="backup/${BRANCH}-$(date +%Y%m%d-%H%M%S)"
 git branch "$BACKUP"
 LEASE=""
-if git ls-remote --exit-code --heads origin "$BRANCH" >/dev/null 2>&1; then
-  git fetch origin "$BRANCH"
+if git show-ref --verify --quiet "refs/remotes/origin/$BRANCH"; then
   LEASE=$(git rev-parse "origin/$BRANCH")
   echo "lease: $LEASE"
   if ! git merge-base --is-ancestor "$LEASE" "$BACKUP"; then
@@ -140,7 +139,7 @@ git diff --stat "$BACKUP" HEAD
 git diff --quiet "$BACKUP" HEAD || { echo "最終ツリーに差分あり"; exit 1; }
 ```
 
-差分が 1 バイトでもあれば修正するか `git reset --hard "$BACKUP"` でやり直す。一致するまで先へ進まない。
+差分が 1 バイトでもあれば修正し、一致するまで先へ進まない。やり直すときは `git reset --hard "$BACKUP"` をユーザーに実行してもらう。
 
 ## 9. 実物を提示して承認を取る
 
@@ -179,7 +178,7 @@ git branch -D "$BACKUP"
 
 ## 失敗時の復旧
 
-push 前は backup ブランチ、push 後は完了報告の SHA から戻せる（force push 後は再度 `--force-with-lease`）:
+push 前は backup ブランチ、push 後は完了報告の SHA から戻せる（force push 後は再度 `--force-with-lease`）。次のコマンドを提示し、ユーザーに実行してもらう:
 
 ```bash
 git reset --hard "$BACKUP"   # 削除後は git reset --hard <報告した SHA>
