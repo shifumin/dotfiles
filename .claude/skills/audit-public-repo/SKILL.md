@@ -35,8 +35,8 @@ description: "公開リポジトリのファイル内容と Git 履歴（コミ�
 対象リポジトリでスキャナを実行する。
 
 ```bash
-/usr/bin/env python3 ~/.claude/skills/audit-public-repo/scripts/scan.py \
-  --mode <full|unpushed|diff|range> [--range "<rev-range>"]
+/usr/bin/env python3 -B -I ~/.claude/skills/audit-public-repo/scripts/scan.py \
+  --mode <full|unpushed|diff|staged|range> [--range "<rev-range>"]
 ```
 
 機械スキャンが検査する対象:
