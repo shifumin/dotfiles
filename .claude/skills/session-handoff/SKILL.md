@@ -1,6 +1,6 @@
 ---
 name: session-handoff
-description: 現在のセッションを次のセッション向けの引き継ぎとしてチャットへ出力し、`~/.claude/handoffs/` にも書き出す。Herdr・Rex 内では次セッションを自動起動する。開発に限らず調査・分析・コーチングでも使う。「引き継ぎをまとめて」「引き継ぎ内容をまとめて」「次のセッションに移りたい」「別セッションで続きをやりたい」「session-handoff」などの明示依頼時のみ使用し、自発的には起動しない。
+description: "現在のセッションを引き継ぎ文にまとめてチャット出力・~/.claude/handoffs/ へ保存し、Herdr・Rex 内なら次セッションを自動起動する。開発に限らず調査・分析・コーチングでも使う。「引き継ぎをまとめて」「次のセッションに移りたい」「新しいセッションで開き直して」「別モデルで続きをやりたい」「session-handoff」等の明示依頼時のみ使用し自発起動しない。対象外: 過去セッション再開（resume-session）。"
 ---
 
 # セッションの引き継ぎ
@@ -77,43 +77,16 @@ description: 現在のセッションを次のセッション向けの引き継�
 
 ## 次セッションの自動起動
 
-該当する環境でのみ行う（両方満たすとき、つまり Rex 内で Herdr を動かしているときは Herdr だけを使う）。元のセッション・pane は閉じず、`~/.claude/handoffs/` の過去ファイルも消さない。途中で失敗したら失敗箇所と出力を報告して止める（チャット出力を手動で貼れば続行できる）。`fork`・`/compact` は今のセッションの文脈を持ち越すため使わない。
+環境を判定し、該当する reference だけを読む（両方満たすとき＝Rex 内で Herdr を動かしているときは Herdr のみ使う。どちらでもなければ起動せず終える）。
 
-### Herdr
+- **Herdr**: `HERDR_ENV=1` → `references/herdr.md`
+- **Rex**: `REX_BLOCK` が空でない → `references/rex.md`
 
-`test "${HERDR_ENV:-}" = 1` が成り立つときだけ行う。`herdr` の詳細なコマンド仕様は `herdr` skill と `herdr --help` に従う。
+共通ルール:
 
-1. 起動スクリプトを実行する。サンドボックス内で動く（`settings.json` で Herdr のソケットを許可済み）。`PermissionDenied` で落ちたときだけサンドボックス外で再実行する:
-   ```bash
-   ~/.claude/skills/session-handoff/scripts/launch-herdr.sh \
-     "$HOME/.claude/handoffs/<ファイル名>" \
-     --kind <実行中のエージェント種別>
-   ```
-   `<実行中のエージェント種別>` は `herdr agent start --kind` の値（例: Claude Code なら `claude`、Codex なら `codex`、Gemini なら `gemini`）。省略時は現在の pane から自動取得を試みる。既定は右に分割し、向き指定があるときだけ `--direction right|down` を付ける。
-   出力はパイプで切らない（最終行の `pane=... agent=...` が要約）。
-2. `agent read` 出力で次セッションが指示待ちになったことを確認し、pane ID・エージェント名・ファイルパスを報告する。次セッションの応答に誤った前提や却下済みの案があれば、ユーザーに伝言させず `herdr agent prompt` で訂正を送ってから報告する
-3. `agent prompt` が `timeout` や `agent_prompt_stalled` を返しても届いている可能性があるため再送せず、`agent read` の出力で確認する
-
-### Rex
-
-`test -n "${REX_BLOCK:-}"` が成り立つときだけ行う（Herdr の条件も満たす場合はそちらを優先）。`rex` の詳細なコマンド仕様は `rex` skill と `rex --help` に従う。
-
-1. 起動スクリプトを実行する（`rex` コマンドはまずサンドボックス内で実行し、`operation not permitted` やソケット接続エラーで落ちたときだけサンドボックス外で再実行する。出力に `block=` があればペインは作成済みのため再実行しない）:
-   ```bash
-   ~/.claude/skills/session-handoff/scripts/launch-rex.sh \
-     "$HOME/.claude/handoffs/<ファイル名>" \
-     --kind <claude|codex|agy> \
-     --direction <right|down>
-   ```
-   `--kind`（Claude Code は `claude`、Codex は `codex`、Antigravity は `agy`）は省略すると現在のブロックの `program_status` から自動判定する。`--direction` は省略時 `right`（呼び出し元にフォーカス維持）。モデル指定があれば `--model <model>` を付ける。
-   出力はパイプで切らず、最終行の要約（`block=... label=... kind=... direction=... status=... file=...`）から `block=`（フル ID）と `label=` を控える（非ゼロ終了時も開いたブロックは閉じない）。
-2. 以降の `rex` コマンドにはフル ID の `<block>` を渡す。`rex block call -b "<block>" program_status` と `rex capture -b "<block>" --trim | tail -n 40` で次セッションが初期応答を終えて指示待ち（`state` が `idle` / `done`、または `program_status` が空でも画面末尾が入力待ちプロンプト）になったことを確認し、ブロック ID・ラベル・ファイルパスを報告する（まだ `working` なら少し待って再確認し、フォルダ・フックの信頼確認等で `blocked` ならそのペインでの確認を案内する）
-3. 次セッションの応答に誤った前提や却下済みの案があれば、ユーザーに伝言させず次で訂正を送ってから報告する（自分の `$REX_BLOCK` には送らない）:
-   ```bash
-   rex send -b "<block>" "<訂正内容>" &&
-     rex send-key -b "<block>" enter
-   ```
-   送信後は `rex capture -b "<block>" --trim | tail -n 30` で受理されたことを確認する（入力欄に残ったままなら `rex send-key -b "<block>" enter` を 1 回だけ送る）
+- 元のセッション・ペインと `~/.claude/handoffs/` の過去ファイルは消さない。`fork`・`/compact` は今の文脈を持ち越すため使わない
+- 途中で失敗したら、開いたペイン・ブロックを閉じずに失敗箇所と出力を報告して止める（チャット出力を手動で貼れば続行できる）
+- 次セッションが指示待ちになったことを確認して報告する。応答に誤った前提や却下済みの案があれば、ユーザーに伝言させず訂正を送ってから報告する
 
 ## memory への仕分け
 
