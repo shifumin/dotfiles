@@ -50,6 +50,7 @@ SCRIPT
 ```
 
 - `extract_sessions.py` は会話のないセッション・サブエージェント（Codex / Antigravity）・`review-sessions` 自身の実行を除き、1 バッチ約 120KB で `OUT/batches.tsv` へ分割する
+- 標準エラーに `WARNING:` が出たら、そのまま続けずユーザーへ伝える
 - 出力されたセッション数・プロジェクト内訳を 1 行でユーザーへ報告する（セッション 0 件なら `command rm -rf "$OUT"` で片付けて終了）
 
 ## Phase 2 — 並列分析

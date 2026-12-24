@@ -17,9 +17,11 @@ import glob
 import json
 import os
 import re
+import shutil
 import sqlite3
 import subprocess
 import sys
+import tempfile
 import urllib.parse
 
 HOME = os.path.expanduser("~")
@@ -317,41 +319,59 @@ def codex_session(path: str, since: dt.datetime):
     return meta, events, times, user_count, self_run
 
 
+def _query_antigravity_db(db_path: str) -> dict[str, dict[str, object]]:
+    uri = f"file:{urllib.parse.quote(db_path, safe='/')}?mode=ro"
+    result: dict[str, dict[str, object]] = {}
+    con = sqlite3.connect(uri, uri=True)
+    try:
+        cur = con.execute(
+            "SELECT conversation_id, title, workspace_uris, parent_conversation_id, nesting_depth "
+            "FROM conversation_summaries"
+        )
+        for conv_id, title, ws_raw, parent_id, depth in cur.fetchall():
+            cwd = ""
+            if isinstance(ws_raw, str) and ws_raw:
+                try:
+                    uris = json.loads(ws_raw)
+                except json.JSONDecodeError:
+                    uris = []
+                if isinstance(uris, list):
+                    for u in uris:
+                        if isinstance(u, str) and u.startswith("file://"):
+                            parsed = urllib.parse.urlparse(u)
+                            candidate = urllib.parse.unquote(parsed.path)
+                            if candidate:
+                                cwd = candidate
+                                break
+            is_sub = bool(parent_id) or (isinstance(depth, int) and depth > 0)
+            result[str(conv_id)] = {"title": title or "", "cwd": cwd, "is_subagent": is_sub}
+    finally:
+        con.close()
+    return result
+
+
 def load_antigravity_meta(root_dir: str) -> dict[str, dict[str, object]]:
     """Load title, cwd, and subagent flag from conversation_summaries.db if present."""
     db_path = os.path.join(root_dir, "conversation_summaries.db")
     if not os.path.isfile(db_path):
         return {}
-    result: dict[str, dict[str, object]] = {}
     try:
-        con = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
+        return _query_antigravity_db(db_path)
+    except sqlite3.OperationalError:
         try:
-            cur = con.execute(
-                "SELECT conversation_id, title, workspace_uris, parent_conversation_id, nesting_depth "
-                "FROM conversation_summaries"
-            )
-            for conv_id, title, ws_raw, parent_id, depth in cur.fetchall():
-                cwd = ""
-                if isinstance(ws_raw, str) and ws_raw:
-                    try:
-                        uris = json.loads(ws_raw)
-                    except json.JSONDecodeError:
-                        uris = []
-                    if isinstance(uris, list):
-                        for u in uris:
-                            if isinstance(u, str) and u.startswith("file://"):
-                                parsed = urllib.parse.urlparse(u)
-                                candidate = urllib.parse.unquote(parsed.path)
-                                if candidate:
-                                    cwd = candidate
-                                    break
-                is_sub = bool(parent_id) or (isinstance(depth, int) and depth > 0)
-                result[str(conv_id)] = {"title": title or "", "cwd": cwd, "is_subagent": is_sub}
-        finally:
-            con.close()
-    except sqlite3.Error:
+            with tempfile.TemporaryDirectory() as tmpdir:
+                tmp_db = os.path.join(tmpdir, "conversation_summaries.db")
+                shutil.copy2(db_path, tmp_db)
+                for suffix in ("-wal", "-shm"):
+                    if os.path.isfile(db_path + suffix):
+                        shutil.copy2(db_path + suffix, tmp_db + suffix)
+                return _query_antigravity_db(tmp_db)
+        except (sqlite3.Error, OSError) as exc:
+            print(f"WARNING: failed to read {db_path}: {exc}", file=sys.stderr)
+            return {}
+    except sqlite3.Error as exc:
+        print(f"WARNING: failed to read {db_path}: {exc}", file=sys.stderr)
         return {}
-    return result
 
 
 def clean_antigravity_user_text(raw: str) -> str:
@@ -411,7 +431,7 @@ def antigravity_session(path: str, since: dt.datetime, meta_map: dict[str, dict[
                         continue
                     name = str(tc.get("name") or "?")
                     tc_args = tc.get("args", {})
-                    if SELF_SCRIPT in json.dumps(tc_args, ensure_ascii=False):
+                    if name in ("run_command", "run_shell_command") and SELF_SCRIPT in json.dumps(tc_args, ensure_ascii=False):
                         self_run = True
                     if in_window:
                         events.append(f"[{stamp}] T: {name} {summarize_tool_input(name, tc_args)}")
