@@ -7,6 +7,7 @@ Run with:
 
 from __future__ import annotations
 
+import datetime as dt
 import io
 import json
 import os
@@ -42,7 +43,7 @@ def run_scan(*argv: str) -> tuple[int, str, str]:
 def run_inventory(*argv: str) -> tuple[int, str, str]:
     out, err = io.StringIO(), io.StringIO()
     with redirect_stdout(out), redirect_stderr(err):
-        code = skill_inventory.main(list(argv))
+        code = skill_inventory.main(["--history-note", os.devnull, *argv])
     return code, out.getvalue(), err.getvalue()
 
 
@@ -78,6 +79,8 @@ class TestScanAgentConfig(unittest.TestCase):
             str(self.gemini_home),
             "--state-file",
             str(self.state_file),
+            "--history-note",
+            os.devnull,
             "--no-memory",
         ]
 
@@ -248,6 +251,45 @@ class TestScanAgentConfig(unittest.TestCase):
         self.assertIn("CHANGED(scripts)", out_a2)
         self.assertIn("[skill-ref]", out_a2)
         self.assertIn("date_diary", out_a2)
+
+    def test_history_note_dates_limit_changes_to_what_was_not_audited(self) -> None:
+        repo = self.base / "my-repo"
+        repo.mkdir()
+        subprocess.run(["git", "-C", str(repo), "init", "-q"], check=True)
+        alpha = write_skill(repo, "alpha")
+        (alpha.parent / "references").mkdir()
+        (alpha.parent / "references" / "guide.md").write_text("## Guide\nClean text.\n", encoding="utf-8")
+        beta = write_skill(repo, "beta")
+        (repo / "AGENTS.md").write_text("# Rules\nClean text.\n", encoding="utf-8")
+
+        note = self.base / "history.md"
+        today = dt.date.today().isoformat()
+        flags = ["--workspace", str(repo), *self._base_flags(), "--history-note", str(note)]
+
+        # Audited today: alpha with its references. An old audit of beta and names outside the heading do not count.
+        note.write_text(
+            f"## 履歴\n\n- [[{today}]]\n"
+            "  - 単発リファクタ: `alpha`（`my-repo` `abc1234`、変更なし）\n"
+            "    - 見送り: `beta`\n"
+            "- [[2020-01-01]]\n"
+            "  - 単発リファクタ（再点検）: `beta`\n",
+            encoding="utf-8",
+        )
+        code, out, err = run_scan(*flags)
+        self.assertEqual(code, 0, err)
+        self.assertIn(f"history-note:{today}", out)
+        self.assertNotIn("/alpha/", out)
+        self.assertIn(str(beta), out)
+        self.assertIn("AGENTS.md", out)
+
+        # An explicit --since ignores the note
+        _, out_since, _ = run_scan(*flags, "--since", "2020-01-01")
+        self.assertIn(str(alpha), out_since)
+
+        # A repository-wide audit covers every file in the repository
+        note.write_text(f"- [[{today}]]\n  - 定期横断監査: `my-repo`（`CLEAN`）\n", encoding="utf-8")
+        _, out_repo, _ = run_scan(*flags)
+        self.assertIn("CLEAN:", out_repo)
 
     def test_memory_hints_and_invalid_since_error(self) -> None:
         mem_dir = self.claude_home / "projects" / "proj-a" / "memory"
@@ -588,6 +630,37 @@ class TestSkillInventory(unittest.TestCase):
         self.assertIn("| Desc | Lines | Claude |", md_out)
         self.assertIn("| repo | alpha | own | 11 | 6+3 |", md_out)
         self.assertIn("| repo | push | own | 12 | 7 |", md_out)
+
+    def test_audit_queue_lists_own_skills_with_the_longest_unaudited_first(self) -> None:
+        note = self.base / "history.md"
+        note.write_text(
+            "- [[2026-12-20]]\n"
+            "  - 単発リファクタ: `alpha`・`pull`（`repo` `abc1234`）\n"
+            "    - 見送り: `push`\n"
+            "- [[2026-12-01]]\n"
+            "  - 単発リファクタ: `beta-helper`（変更なし）\n"
+            "  - 単発リファクタ: `alpha`\n",
+            encoding="utf-8",
+        )
+        code, out, err = run_inventory(
+            "--root",
+            str(self.repo),
+            "--claude-projects-dir",
+            str(self.base / "none"),
+            "--codex-sessions-dir",
+            str(self.base / "none"),
+            "--antigravity-dir",
+            "",
+            "--history-note",
+            str(note),
+            "--audit-queue",
+        )
+        self.assertEqual(code, 0, err)
+        rows = [[c.strip() for c in line.strip("|").split("|")] for line in out.splitlines() if line.startswith("| repo |")]
+        self.assertEqual(
+            [(r[1], r[-1]) for r in rows],
+            [("push", "-"), ("beta-helper", "2026-12-01"), ("alpha", "2026-12-20"), ("pull", "2026-12-20")],
+        )
 
     def test_missing_roots_exits_nonzero(self) -> None:
         with mock.patch.object(skill_inventory, "discover_default_roots", return_value=[]):

@@ -6,7 +6,7 @@ Usage:
       [--workspace DIR] [--extra-root DIR ...]
       [--since YYYY-MM-DD | --all]
       [--include-third-party] [--include-generated]
-      [--state-file PATH] [--mark-done] [--json]
+      [--history-note PATH] [--state-file PATH] [--mark-done] [--json]
 
 Scans:
   - Global ~/.claude/, ~/.agents/, ~/.codex/, and ~/.gemini/ (if present): instructions, rules, output-styles, skills
@@ -34,7 +34,9 @@ from typing import Any
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from _common import (  # noqa: E402
     classify_skill_origin,
+    find_history_note,
     is_under,
+    load_audit_dates,
     load_skill_lock_names,
     parse_frontmatter,
     strip_fences,
@@ -458,7 +460,7 @@ def collect_candidates(
         if refs_dir.is_dir():
             for ref_md in sorted(refs_dir.rglob("*.md")):
                 if not ref_md.name.startswith("."):
-                    add_file("skill-ref", ref_md, origin=origin)
+                    add_file("skill-ref", ref_md, origin=origin, skill_dir=real_dir)
 
     def collect_repo_context(repo_dir: Path) -> None:
         if not repo_dir.is_dir():
@@ -631,6 +633,23 @@ def resolve_since_resolver(
     return resolver, f"last-audit:{default_since}"
 
 
+def latest_audit_ts(
+    cand: Candidate,
+    scope_key: str,
+    stored_ts: float | None,
+    skill_audits: dict[str, str],
+    repo_audits: dict[str, str],
+) -> float | None:
+    """Latest of the stored baseline and the history note's dates, each of which covers its whole day."""
+    days = [repo_audits.get(Path(scope_key).name, "")]
+    if cand.skill_dir is not None:
+        days.append(skill_audits.get(cand.skill_dir.name, ""))
+    stamps = [ts + 86400 for d in days if (ts := parse_iso_ts(d)) is not None]
+    if stored_ts is not None:
+        stamps.append(stored_ts)
+    return max(stamps, default=None)
+
+
 def analyze_file(
     cand: Candidate,
     since_ts: float | None,
@@ -759,6 +778,7 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("--since", default=None, help="Only flag changes after YYYY-MM-DD (or ISO8601)")
     parser.add_argument("--all", action="store_true", help="Include unchanged and unflagged files in output")
+    parser.add_argument("--history-note", default=None, help="Audit history note to read dates from (default: auto-detect)")
     parser.add_argument("--state-file", default=str(DEFAULT_STATE_FILE), help="Path storing per-root audit timestamps")
     parser.add_argument("--mark-done", action="store_true", help="Record current timestamp for scanned roots and exit")
     parser.add_argument("--json", action="store_true", help="Output JSON")
@@ -802,6 +822,13 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     since_for_scope, mode_label = resolve_since_resolver(args.since, args.all, state_data)
+    skill_audits: dict[str, str] = {}
+    repo_audits: dict[str, str] = {}
+    if not args.since and not args.all:
+        note = Path(args.history_note).expanduser() if args.history_note else find_history_note(workspace)
+        skill_audits, repo_audits = load_audit_dates(note)
+        if skill_audits or repo_audits:
+            mode_label += f",history-note:{max([*skill_audits.values(), *repo_audits.values()])}"
     non_git_roots = [r for r in ([workspace] if workspace else []) + extra_roots if r.is_dir() and not git_helper.repo_root(r)]
     memory_hints = [] if args.no_memory else collect_memory_hints(claude_home)
     settings_hints = (
@@ -820,7 +847,7 @@ def main(argv: list[str] | None = None) -> int:
         scope_key = scope_key_for_path(cand.path, git_helper, non_git_roots)
         res = analyze_file(
             cand,
-            since_ts=since_for_scope(scope_key),
+            since_ts=latest_audit_ts(cand, scope_key, since_for_scope(scope_key), skill_audits, repo_audits),
             git_helper=git_helper,
             include_generated=args.include_generated,
         )

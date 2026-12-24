@@ -1,6 +1,6 @@
 ---
 name: audit-agent-config
-description: "git 管理下のエージェント設定・指示書（Skill / Rule / AGENTS.md / Output Style）を監査し、モデル既知の知識や汎用観点の列挙・語彙汚染・冗長・重複・スクリプトのバグを除いて発火条件と固有の手続きへ再設計する。単発改善・定期監査・全件/スキル棚卸し・知識重複のスリム化に対応。対象外: memory（memory-inventory）、会話ログ分析（review-sessions）。"
+description: "git 管理下のエージェント設定・指示書（Skill / Rule / AGENTS.md / Output Style）を監査し、モデル既知の知識や汎用観点の列挙・語彙汚染・冗長・重複・スクリプトのバグを除いて発火条件と固有の手続きへ再設計する。単発改善・定期監査・全件/スキル棚卸し・古い順の連続監査・知識重複のスリム化に対応。対象外: memory（memory-inventory）、会話ログ分析（review-sessions）。"
 ---
 
 # エージェント設定・指示書の監査と再設計
@@ -15,6 +15,7 @@ description: "git 管理下のエージェント設定・指示書（Skill / Rul
 | **定期横断監査** | 引数なし、「定期監査」「コンテキスト汚染チェック」「脱臭監査」 | グローバル設定（`~/.claude`, `~/.agents`, `~/.codex`, `~/.gemini`）・Output Style・現ワークスペース（前回監査以降の差分＋静的シグナル検出分） |
 | **全件棚卸し** | 「全部見直したい」「1つずつ見ていきたい」など | リポジトリ全階層の `AGENTS.md`・`CLAUDE.md`・`GEMINI.md`・`REVIEW.md`・`.claude/{rules,agent_docs,output-styles}`（生成物含む。スキルも含む依頼では続けて「スキル棚卸し」を行う） |
 | **スキル棚卸し** | 「スキル棚卸し」「未使用スキル」「手動専用候補」「知識と重複するスキルの最適化」「スキルのスリム化」 | `dotfiles` と対象リポジトリ（個人 vault 等）の全スキル |
+| **連続監査** | 「古い順に回して」「まだのスキルを順番に」「利用枠が残っている分だけ」 | 個別の監査が古い `own` スキルから 1 件ずつ |
 
 - **編集境界**: 直接編集するのは個人管理の `dotfiles`・個人リポジトリ・`CLAUDE.local.md` のみ。チーム共有リポジトリの設定は診断と PR 用改善案の提示に留め、vendored / サードパーティスキルも直接編集しない
 - **対象外**: auto memory（`~/.claude/projects/<project>/memory/`、git 管理外）は編集せず `memory-inventory` を案内する
@@ -29,7 +30,9 @@ description: "git 管理下のエージェント設定・指示書（Skill / Rul
 ## 実行手順
 
 - **スクリプト実行**: 同梱スクリプトは `/usr/bin/env python3 -B -I` で呼ぶ（`<SKILL_DIR>` は `~/.claude/skills/audit-agent-config` または `~/.agents/skills/audit-agent-config` の実体パス）
-- **実行履歴の記録**: 個人 vault（現ワークスペースまたは `dotfiles` と同一親配下の `my-vault`）に `001_note/audit-agent-config実行履歴.md` がある環境では、各モード完了時（`CLEAN` や提案のみを含む）に `## 履歴` 先頭へ `- [[YYYY-MM-DD]]`（同日ブロックがあればその先頭）で「モード: 対象」と主な変更・判定・見送り事項を 2 スペースインデントで追記し、`set_updated_at.py`（無ければフロントマター手編集）で `updated_at` を更新する
+- **実行履歴の記録**: 個人 vault（現ワークスペースまたは `dotfiles` と同一親配下の `my-vault`）に `001_note/audit-agent-config実行履歴.md` がある環境では、各モード完了時（「変更なし」・`CLEAN`・提案のみを含む）に `## 履歴` 先頭の `- [[YYYY-MM-DD]]`（同日ブロックがあればその先頭）へ 2 スペースインデントで追記し、`set_updated_at.py`（無ければフロントマター手編集）で `updated_at` を更新する
+  - 見出し行は `単発リファクタ:`・`定期横断監査:`・`全件棚卸し:` のどれかで始め、対象のスキル名（定期・全件はリポジトリ名）をすべてバッククォートで並べる。commit とモデル名は `（` の後に書く。同梱スクリプトはこの行の名前と日付を前回の監査日として読むため、書き漏らした対象は未監査のまま残る
+  - 本文は判定・主な変更・見送りの 3 行までにし、細かい変更内容は commit に任せる
 
 ### 単発リファクタ手順
 
@@ -49,10 +52,7 @@ description: "git 管理下のエージェント設定・指示書（Skill / Rul
    - `CLEAN` なら異常なしを報告し、手順 4 で監査日時を記録して終了する
 2. **精査と再設計**: 検出ファイルを編集境界に従い「単発リファクタ手順」で診断・再設計・検証する（`CHANGED(scripts)` や `[skill-ref]` が出たスキルは `scripts/`・`references/` も点検する）
 3. **Output Style への還元**: 新しい汚染パターンが繰り返し見つかった場合のみ `.claude/output-styles/*.md` への禁止ガード追記を提案する
-4. **監査日時の記録**: 手順 1 と同じ `--workspace` / `--extra-root` を渡して対象ルートの時刻マップを更新する:
-   ```bash
-   /usr/bin/env python3 -B -I <SKILL_DIR>/scripts/scan_agent_config.py --workspace . [--extra-root <dir>] --mark-done
-   ```
+4. **監査日時の記録**: 履歴ノートへの記録が、そのまま次回の基準日になる。履歴ノートが無い環境では、手順 1 と同じ引数に `--mark-done` を付けて実行する（`~/.cache` へ書くため、Claude Code では sandbox の外で）
 
 ### 全件棚卸しモード
 
@@ -65,7 +65,7 @@ description: "git 管理下のエージェント設定・指示書（Skill / Rul
 
 ### スキル棚卸しモード
 
-1. **集計**: Scope（`own` / `vendored`）・`description` 文字数・Markdown 行数（`Lines`: `SKILL.md`＋`references/*.md`）・ハーネス別起動回数（Claude Code / Codex / Antigravity の Manual・Auto）・他スキルや設定（`AGENTS.md`, `rules`, `hooks` 等）からの被参照・最終更新日を取得する:
+1. **集計**: Scope（`own` / `vendored`）・`description` 文字数・Markdown 行数（`Lines`: `SKILL.md`＋`references/*.md`）・ハーネス別起動回数（Claude Code / Codex / Antigravity の Manual・Auto）・他スキルや設定（`AGENTS.md`, `rules`, `hooks` 等）からの被参照・最終更新日・最後に個別監査した日（`Last Audit`）を取得する:
    ```bash
    /usr/bin/env python3 -B -I <SKILL_DIR>/scripts/skill_inventory.py [--root <dir> ...]
    ```
@@ -80,6 +80,12 @@ description: "git 管理下のエージェント設定・指示書（Skill / Rul
 | **本文スリム化** | モデル既知の専門知や汎用観点の列挙で肥大化しており、「発火＋手続き＋固有基準」へ絞れる（起動回数×行数が大きいものを優先） |
 
 3. **改訂と制約の明記**: 合意した候補は「単発リファクタ手順」で再設計・検証する。起動回数は現端末のログ保持期間内のみの集計であり、他端末や外部ボット経由の起動は含まれない旨を報告に添える
+
+### 連続監査モード
+
+1. **順番**: `skill_inventory.py --audit-queue` の上から進める（`Last Audit` が `-` のものが先、次に監査日が古い順）
+2. **1 件ずつ終える**: 「単発リファクタ手順」を commit と履歴の記録まで終えてから次へ進む。対象ごとに新しいセッションで始め、前の対象の文脈を持ち越さない
+3. **止める**: 次を始める前に利用枠の残り（Antigravity は `agy usage`）を確かめ、1 件を最後まで終えられそうになければ始めない。終えた対象・「変更なし」の対象・残りの対象を報告する
 
 ## 診断の 4 観点
 

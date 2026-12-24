@@ -1,4 +1,4 @@
-"""Shared frontmatter parsing and skill origin helpers for audit-agent-config."""
+"""Shared frontmatter parsing, skill origin, and audit history helpers for audit-agent-config."""
 
 from __future__ import annotations
 
@@ -24,6 +24,10 @@ FENCE_RE = re.compile(r"^[ \t]*(`{3,}|~{3,})")
 YAML_KEY_RE = re.compile(r"^([A-Za-z0-9_-]+)\s*:(?:\s+(.*)|\s*)$")
 UNQUOTED_COLON_RE = re.compile(r":(?:\s|$)")
 INLINE_COMMENT_RE = re.compile(r"(?<=\s)#.*$")
+
+HISTORY_NOTE = Path("001_note") / "audit-agent-config実行履歴.md"
+HISTORY_DAY_RE = re.compile(r"^- \[\[(\d{4}-\d{2}-\d{2})\]\]")
+HISTORY_ENTRY_RE = re.compile(r"^  - (単発|定期|全件)[^:：]*[:：](.*)$")
 
 
 @dataclass
@@ -222,6 +226,32 @@ def parse_frontmatter(text: str) -> ParsedFrontmatter:
         multiline_keys=multiline_keys,
         syntax_errors=list(dict.fromkeys(syntax_errors)),
     )
+
+
+def find_history_note(workspace: Path | None) -> Path | None:
+    """Find the audit history note in the workspace, or in a my-vault checkout next to this repo."""
+    script_repo = Path(__file__).resolve().parents[4]
+    for base in (workspace, script_repo.parent / "my-vault"):
+        if base is not None and (base / HISTORY_NOTE).is_file():
+            return base / HISTORY_NOTE
+    return None
+
+
+def load_audit_dates(note: Path | None) -> tuple[dict[str, str], dict[str, str]]:
+    """Return the latest audit date per skill and per repository, read from the note's entry headings."""
+    skills: dict[str, str] = {}
+    repos: dict[str, str] = {}
+    if note is None or not note.is_file():
+        return skills, repos
+    day = ""
+    for line in note.read_text(encoding="utf-8", errors="replace").splitlines():
+        if m := HISTORY_DAY_RE.match(line):
+            day = m.group(1)
+        elif day and (m := HISTORY_ENTRY_RE.match(line)):
+            bucket = skills if m.group(1) == "単発" else repos
+            for name in re.findall(r"`([^`]+)`", m.group(2).split("（")[0]):
+                bucket[name] = max(bucket.get(name, ""), day)
+    return skills, repos
 
 
 def load_skill_lock_names(agents_home: Path | None = None) -> set[str]:
