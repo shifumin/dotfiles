@@ -7,13 +7,13 @@ Outputs for each skill:
     split into manual ($skill / /skill / <command-name>) and auto (Skill tool / .agents/skills SKILL.md read),
     excluding subagent sidechains and deduplicating manual+auto within the same user turn
   - references from other skills (Markdown + scripts) and repo configs (AGENTS.md, CLAUDE.md, rules, hooks)
-  - last updated date (git log, falling back to mtime)
+  - last updated date (git log, falling back to mtime) and last individual audit date (audit history note)
 
 Usage:
   /usr/bin/env python3 -B -I skill_inventory.py
       [--root DIR ...]
       [--claude-projects-dir DIR] [--codex-sessions-dir DIR] [--antigravity-dir DIR ...]
-      [--json]
+      [--history-note PATH] [--audit-queue] [--json]
 """
 
 from __future__ import annotations
@@ -29,7 +29,13 @@ from pathlib import Path
 from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from _common import VENDORED_SKILLS, is_under, parse_frontmatter  # noqa: E402
+from _common import (  # noqa: E402
+    VENDORED_SKILLS,
+    find_history_note,
+    is_under,
+    load_audit_dates,
+    parse_frontmatter,
+)
 
 COMMAND_NAME_RE = re.compile(r"<command-name>/?([^<\s]+)</command-name>")
 COMMAND_TAGS_RE = re.compile(r"<command-(?:name|message|args)>.*?</command-(?:name|message|args)>", re.S)
@@ -709,7 +715,17 @@ def fmt_log_summary(tool: str, meta: dict[str, Any]) -> str:
     return f"{tool}={meta['log_files']} ({span})"
 
 
-def format_markdown(skills: list[dict[str, Any]], logs_meta: dict[str, dict[str, Any]]) -> str:
+def order_skills(skills: list[dict[str, Any]], audit_queue: bool) -> list[dict[str, Any]]:
+    """Sort by repo and name, or keep own skills only with the never- or longest-unaudited ones first."""
+    if not audit_queue:
+        return sorted(skills, key=lambda s: (s["repo"], s["name"]))
+    own = [s for s in skills if s["scope"] == "own"]
+    return sorted(own, key=lambda s: (s["last_audit"], s["last_updated"], s["repo"], s["name"]))
+
+
+def format_markdown(
+    skills: list[dict[str, Any]], logs_meta: dict[str, dict[str, Any]], audit_queue: bool = False
+) -> str:
     own_skills = [s for s in skills if s["scope"] == "own"]
     vendored_count = len(skills) - len(own_skills)
     total_desc = sum(s["description_len"] for s in skills)
@@ -723,10 +739,10 @@ def format_markdown(skills: list[dict[str, Any]], logs_meta: dict[str, dict[str,
         ),
         f"Logs (M/A = Manual/Auto): {log_parts}",
         "",
-        "| Repo | Skill | Scope | Desc | Lines | Claude | Codex | AGY | Manual | Auto | Total | DMI | Referenced By | Last Updated |",
-        "|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---|---|---|",
+        "| Repo | Skill | Scope | Desc | Lines | Claude | Codex | AGY | Manual | Auto | Total | DMI | Referenced By | Last Updated | Last Audit |",
+        "|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---|---|---|---|",
     ]
-    for s in sorted(skills, key=lambda x: (x["repo"], x["name"])):
+    for s in order_skills(skills, audit_queue):
         total = s["manual_count"] + s["auto_count"]
         dmi = "yes" if s["disable_model_invocation"] else ""
         refs = ", ".join(s["referenced_by"]) if s["referenced_by"] else "-"
@@ -735,7 +751,7 @@ def format_markdown(skills: list[dict[str, Any]], logs_meta: dict[str, dict[str,
             f"| {s['repo']} | {s['name']} | {s['scope']} | {s['description_len']} | {fmt_lines(s['lines'], s['ref_lines'])} | "
             f"{fmt_ma(bt['claude'])} | {fmt_ma(bt['codex'])} | {fmt_ma(bt['antigravity'])} | "
             f"{s['manual_count']} | {s['auto_count']} | {total} | "
-            f"{dmi} | {refs} | {s['last_updated']} |"
+            f"{dmi} | {refs} | {s['last_updated']} | {s['last_audit'] or '-'} |"
         )
     return "\n".join(lines)
 
@@ -764,6 +780,12 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
         default=None,
         help="Antigravity root dir(s) containing brain/ (repeatable; pass empty string to disable)",
     )
+    parser.add_argument("--history-note", default=None, help="Audit history note to read dates from (default: auto-detect)")
+    parser.add_argument(
+        "--audit-queue",
+        action="store_true",
+        help="List own skills only, never- or longest-unaudited first",
+    )
     parser.add_argument("--json", action="store_true", help="Output JSON")
     return parser.parse_args(argv)
 
@@ -782,6 +804,10 @@ def main(argv: list[str] | None = None) -> int:
 
     skills = collect_skills(roots)
     known_names = {s["name"] for s in skills}
+    note = Path(args.history_note).expanduser() if args.history_note else find_history_note(find_repo_root(Path.cwd()))
+    skill_audits, _ = load_audit_dates(note)
+    for s in skills:
+        s["last_audit"] = skill_audits.get(s["dir_name"], "")
 
     c_man, c_auto, c_meta = count_claude_invocations(Path(args.claude_projects_dir).expanduser(), known_names)
     x_man, x_auto, x_meta = count_codex_invocations(Path(args.codex_sessions_dir).expanduser(), known_names)
@@ -825,13 +851,14 @@ def main(argv: list[str] | None = None) -> int:
                     "total_count": s["manual_count"] + s["auto_count"],
                     "referenced_by": s["referenced_by"],
                     "last_updated": s["last_updated"],
+                    "last_audit": s["last_audit"] or None,
                 }
-                for s in sorted(skills, key=lambda x: (x["repo"], x["name"]))
+                for s in order_skills(skills, args.audit_queue)
             ],
         }
         print(json.dumps(payload, ensure_ascii=False, indent=2))
     else:
-        print(format_markdown(skills, logs_meta))
+        print(format_markdown(skills, logs_meta, args.audit_queue))
     return 0
 
 
