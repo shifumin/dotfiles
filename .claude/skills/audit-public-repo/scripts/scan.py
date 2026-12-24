@@ -69,28 +69,28 @@ PRIVATE_KEY_RE = re.compile(
 TOKEN_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
     ("GitHub token", re.compile(r"\b(?:gh" r"[pousr]_[A-Za-z0-9]{20,}|github_" r"pat_[A-Za-z0-9_]{22,})\b")),
     ("AWS access key ID", re.compile(r"\b(?:A3T[A-Z0-9]|AKIA|ASIA|AGPA|AIDA|AROA|AIPA|ANPA|ANVA)[A-Z0-9]{16}\b")),
-    ("Slack token", re.compile(r"\bxox" r"[abprs]-[A-Za-z0-9-]{10,}\b")),
+    ("Slack token", re.compile(r"\bxox" r"[abprs]-[A-Za-z0-9-]{10,}(?![A-Za-z0-9_-])")),
     (
         "Slack webhook URL",
         re.compile(r"https://hooks\.slack\.com/services/T[A-Z0-9]{6,}/B[A-Z0-9]{6,}/[A-Za-z0-9]{16,}"),
     ),
-    ("Anthropic API key", re.compile(r"\bsk-" r"ant-[A-Za-z0-9_-]{20,}\b")),
-    ("OpenAI / generic sk- key", re.compile(r"\bsk-(?:proj-|svcacct-)?[A-Za-z0-9_-]{24,}\b")),
+    ("Anthropic API key", re.compile(r"\bsk-" r"ant-[A-Za-z0-9_-]{20,}(?![A-Za-z0-9_-])")),
+    ("OpenAI / generic sk- key", re.compile(r"\bsk-(?!ant-)(?:proj-|svcacct-)?[A-Za-z0-9_-]{24,}(?![A-Za-z0-9_-])")),
     ("xAI API key", re.compile(r"\bxai-[A-Za-z0-9]{20,}\b")),
-    ("Google API key", re.compile(r"\bAIza[0-9A-Za-z_-]{35}\b")),
+    ("Google API key", re.compile(r"\bAIza[0-9A-Za-z_-]{35}(?![A-Za-z0-9_-])")),
     ("Stripe live key", re.compile(r"\b(?:sk|rk)_live_[0-9A-Za-z]{24,}\b")),
     ("npm token", re.compile(r"\bnpm_[A-Za-z0-9]{36}\b")),
-    ("PyPI token", re.compile(r"\bpypi-[A-Za-z0-9_-]{40,}\b")),
-    ("CircleCI PAT", re.compile(r"\bCCIPAT_[A-Za-z0-9_-]{16,}\b")),
-    ("SendGrid API key", re.compile(r"\bSG\.[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]{20,}\b")),
+    ("PyPI token", re.compile(r"\bpypi-[A-Za-z0-9_-]{40,}(?![A-Za-z0-9_-])")),
+    ("CircleCI PAT", re.compile(r"\bCCIPAT_[A-Za-z0-9_-]{16,}(?![A-Za-z0-9_-])")),
+    ("SendGrid API key", re.compile(r"\bSG\.[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]{20,}(?![A-Za-z0-9_-])")),
     ("Discord webhook URL", re.compile(r"https://discord(?:app)?\.com/api/webhooks/\d+/[A-Za-z0-9_-]{20,}")),
-    ("JWT token", re.compile(r"\beyJ[A-Za-z0-9_-]{12,}\.eyJ[A-Za-z0-9_-]{12,}\.[A-Za-z0-9_-]{12,}\b")),
+    ("JWT token", re.compile(r"\beyJ[A-Za-z0-9_-]{12,}\.eyJ[A-Za-z0-9_-]{12,}\.[A-Za-z0-9_-]{12,}(?![A-Za-z0-9_-])")),
 ]
 
 AUTH_URL_RE = re.compile(r"https?://([^\s:/@\"'`<>]{2,}):([^\s/@\"'`<>]{6,})@([A-Za-z0-9._-]+)")
 GENERIC_SECRET_ASSIGN_RE = re.compile(
     r"(?i)\b(?:api[_-]?key|api[_-]?secret|access[_-]?token|auth[_-]?token|secret[_-]?key|client[_-]?secret|private[_-]?key|password|passwd|db_pass(?:word)?)\b"
-    r"\s*[:=]\s*[\"']([^\"'\s]{12,})[\"']"
+    r"[\"']?\s*[:=]\s*[\"']([^\"'\s]{12,})[\"']"
 )
 
 EMAIL_RE = re.compile(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b")
@@ -163,6 +163,7 @@ PLACEHOLDER_WORDS = (
 
 JP_PHONE_RE = re.compile(r"(?<!\d)0(?:70|80|90)-\d{4}-\d{4}(?!\d)")
 HUNK_RE = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@")
+COMBINED_HUNK_RE = re.compile(r"^(@{2,})\s+.*?\+(\d+)(?:,\d+)?\s+\1")
 
 SEVERITY_ORDER = {"Critical": 0, "High": 1, "Medium": 2, "Low": 3}
 
@@ -230,7 +231,7 @@ class Allowlist:
 
 def run_git(repo: Path, args: list[str], check: bool = False) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
-        ["git", "-C", str(repo), *args],
+        ["git", "-c", "core.quotepath=false", "-C", str(repo), *args],
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         text=True,
@@ -565,8 +566,12 @@ def resolve_history_rev_args(repo: Path, mode: str, rev_range: str | None) -> tu
         if chk.returncode == 0 and chk.stdout.strip():
             up = chk.stdout.strip()
             return [f"{up}..HEAD"], f"{up}..HEAD", warnings
-        warnings.append("No upstream tracking branch; scanning HEAD commit only for history.")
-        return ["-n", "1", "HEAD"], "HEAD (no upstream)", warnings
+        has_remotes = bool(run_git(repo, ["for-each-ref", "--count=1", "refs/remotes"]).stdout.strip())
+        if has_remotes:
+            warnings.append("No upstream tracking branch; scanning all commits not on any remote (HEAD --not --remotes).")
+            return ["HEAD", "--not", "--remotes"], "HEAD --not --remotes (no upstream)", warnings
+        warnings.append("No upstream tracking branch or remote refs; scanning all reachable commits from HEAD.")
+        return ["HEAD"], "HEAD (no remotes)", warnings
     return [], "none", warnings
 
 
@@ -633,8 +638,8 @@ def scan_history(
             )
         )
 
-    # 2. Historical file paths (including deleted files)
-    paths_res = run_git(repo, ["log", *rev_args, "--name-status", "--format=__COMMIT__ %H"])
+    # 2. Historical file paths (including deleted files and merge commits)
+    paths_res = run_git(repo, ["log", *rev_args, "-m", "--name-status", "--format=__COMMIT__ %H"])
     current_sha = ""
     seen_hist_files: set[tuple[str, str]] = set()
     for line in paths_res.stdout.splitlines():
@@ -658,13 +663,32 @@ def scan_history(
                 ):
                     findings.append(f)
 
-    # 3. Streaming diff scan across all commits in scope (added lines only)
-    cmd = ["git", "-C", str(repo), "log", *rev_args, "-p", "-U0", "--no-color", "--format=__AUDIT_COMMIT__ %H %ad", "--date=short"]
+    # 3. Streaming diff scan across all commits in scope (added lines only; --cc covers merge commits)
+    cmd = [
+        "git",
+        "-c",
+        "core.quotepath=false",
+        "-C",
+        str(repo),
+        "log",
+        *rev_args,
+        "--cc",
+        "-p",
+        "-U0",
+        "--no-color",
+        "--no-ext-diff",
+        "--src-prefix=a/",
+        "--dst-prefix=b/",
+        "--format=__AUDIT_COMMIT__ %H %ad",
+        "--date=short",
+    ]
     proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace")
     assert proc.stdout is not None
     cur_sha = ""
     cur_date = ""
     cur_file = ""
+    plus_cols = 1
+    in_hunk = False
     for line in proc.stdout:
         line = line.rstrip("\r\n")
         if line.startswith("__AUDIT_COMMIT__ "):
@@ -672,16 +696,32 @@ def scan_history(
             cur_sha = parts[1][:8] if len(parts) > 1 else ""
             cur_date = parts[2] if len(parts) > 2 else ""
             cur_file = ""
+            plus_cols = 1
+            in_hunk = False
             continue
-        if line.startswith("+++ b/"):
-            cur_file = line[6:]
+        if line.startswith(("diff --git ", "diff --cc ", "diff --combined ")):
+            in_hunk = False
             continue
-        if line.startswith("+++ "):
+        if not in_hunk and line.startswith("+++ b/"):
+            cur_file = line[6:].rstrip("\t")
+            plus_cols = 1
+            continue
+        if not in_hunk and line.startswith("+++ "):
             cur_file = ""
+            plus_cols = 1
             continue
-        if not line.startswith("+") or line.startswith("+++"):
+        if line.startswith("@@"):
+            cm = COMBINED_HUNK_RE.match(line)
+            if cm:
+                plus_cols = max(1, len(cm.group(1)) - 1)
+                in_hunk = True
             continue
-        content = line[1:]
+        if not in_hunk:
+            continue
+        prefix = line[:plus_cols]
+        if not prefix or "+" not in prefix or any(ch not in ("+", " ") for ch in prefix):
+            continue
+        content = line[plus_cols:]
         if not content.strip():
             continue
         loc = f"commit:{cur_sha} {cur_file} ({cur_date})" if cur_file else f"commit:{cur_sha} ({cur_date})"
@@ -715,15 +755,19 @@ def scan_staged(
                 findings.append(f)
 
     # 2. Check staged added lines with accurate line numbers
-    diff_res = run_git(repo, ["diff", "--cached", "--src-prefix=a/", "--dst-prefix=b/", "-U0", "--no-color"])
+    diff_res = run_git(repo, ["diff", "--cached", "--no-ext-diff", "--src-prefix=a/", "--dst-prefix=b/", "-U0", "--no-color"])
     cur_file = ""
     cur_line = 0
+    in_hunk = False
     for line in diff_res.stdout.splitlines():
-        if line.startswith("+++ b/"):
-            cur_file = line[6:]
+        if line.startswith("diff --git "):
+            in_hunk = False
+            continue
+        if not in_hunk and line.startswith("+++ b/"):
+            cur_file = line[6:].rstrip("\t")
             cur_line = 0
             continue
-        if line.startswith("+++ "):
+        if not in_hunk and line.startswith("+++ "):
             cur_file = ""
             cur_line = 0
             continue
@@ -731,8 +775,9 @@ def scan_staged(
             m = HUNK_RE.match(line)
             if m:
                 cur_line = int(m.group(1))
+                in_hunk = True
             continue
-        if not line.startswith("+") or line.startswith("+++"):
+        if not in_hunk or not line.startswith("+"):
             continue
         content = line[1:]
         loc = f"{cur_file}:{cur_line}" if cur_file and cur_line else (cur_file or "<staged>")
@@ -822,7 +867,7 @@ def scan_pre_push(
     sep = "\x1f"
     rec = "\x1e"
     meta_proc = subprocess.run(
-        ["git", "-C", str(repo), "log", "--no-walk", "--stdin", "--date=short", f"--format=%H{sep}%ad{sep}%B{rec}"],
+        ["git", "-c", "core.quotepath=false", "-C", str(repo), "log", "--no-walk", "--stdin", "--date=short", f"--format=%H{sep}%ad{sep}%B{rec}"],
         input=stdin_shas,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
@@ -858,6 +903,8 @@ def scan_pre_push(
     paths_proc = subprocess.run(
         [
             "git",
+            "-c",
+            "core.quotepath=false",
             "-C",
             str(repo),
             "log",
@@ -895,6 +942,8 @@ def scan_pre_push(
     diff_proc = subprocess.Popen(
         [
             "git",
+            "-c",
+            "core.quotepath=false",
             "-C",
             str(repo),
             "log",
@@ -905,6 +954,7 @@ def scan_pre_push(
             "-p",
             "-U0",
             "--no-color",
+            "--no-ext-diff",
             "--src-prefix=a/",
             "--dst-prefix=b/",
             "--format=__AUDIT_COMMIT__ %H %ad",
@@ -926,7 +976,7 @@ def scan_pre_push(
     cur_file = ""
     cur_line = 0
     plus_cols = 1
-    COMBINED_HUNK_RE = re.compile(r"^(@{2,})\s+.*?\+(\d+)(?:,\d+)?\s+\1")
+    in_hunk = False
     for raw_line in diff_proc.stdout:
         line = raw_line.rstrip("\r\n")
         if line.startswith("__AUDIT_COMMIT__ "):
@@ -936,20 +986,29 @@ def scan_pre_push(
             cur_file = ""
             cur_line = 0
             plus_cols = 1
+            in_hunk = False
             continue
-        if line.startswith("+++ b/"):
-            cur_file = line[6:]
+        if line.startswith(("diff --git ", "diff --cc ", "diff --combined ")):
+            in_hunk = False
+            continue
+        if not in_hunk and line.startswith("+++ b/"):
+            cur_file = line[6:].rstrip("\t")
             cur_line = 0
+            plus_cols = 1
             continue
-        if line.startswith("+++ "):
+        if not in_hunk and line.startswith("+++ "):
             cur_file = ""
             cur_line = 0
+            plus_cols = 1
             continue
         if line.startswith("@@"):
             cm = COMBINED_HUNK_RE.match(line)
             if cm:
                 plus_cols = max(1, len(cm.group(1)) - 1)
                 cur_line = int(cm.group(2))
+                in_hunk = True
+            continue
+        if not in_hunk:
             continue
         prefix = line[:plus_cols]
         if not prefix or "+" not in prefix or any(ch not in ("+", " ") for ch in prefix):
