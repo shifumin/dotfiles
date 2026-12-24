@@ -1,21 +1,39 @@
 #!/usr/bin/env bash
-# Split the calling Rex pane and start the next interactive agent session with a handoff prompt.
+# Start the next interactive agent session with a handoff prompt in a new Rex pane (split) or tab.
 #
-# Usage: launch-rex.sh <handoff-file> [--kind <claude|codex|agy>] [--model <model>] [--direction right|down]
+# Usage: launch-rex.sh <handoff-file> [--kind <claude|codex|agy>] [--model <model>] [--direction right|down|tab]
 #   --kind       agent CLI to launch: claude, codex, or agy (default: auto-detected from REX_BLOCK program_status)
 #   --model      model name passed via --model <model> to the agent CLI
-#   --direction  split direction: right or down (default: right; focus stays in the calling pane)
+#   --direction  right or down splits the calling pane; tab opens a new tab (window) in the same session
+#                (default: right; focus stays in the calling pane)
 #
-# Passes the full contents of <handoff-file> as the initial prompt (positional for claude/codex, -i for agy).
+# Passes the full contents of <handoff-file> as the initial prompt (positional after -- for claude, positional for codex, -i for agy).
 # For --kind codex, prepends --approve-for-me.
 # Try inside the sandbox first; retry outside only on operation not permitted / Rex socket connection errors.
 set -euo pipefail
 
 usage() {
   cat >&2 <<'EOF'
-Usage: launch-rex.sh <handoff-file> [--kind <claude|codex|agy>] [--model <model>] [--direction right|down]
+Usage: launch-rex.sh <handoff-file> [--kind <claude|codex|agy>] [--model <model>] [--direction right|down|tab]
 EOF
   exit 2
+}
+
+print_help() {
+  cat <<'EOF'
+Start the next interactive agent session with a handoff prompt in a new Rex pane (split) or tab.
+
+Usage: launch-rex.sh <handoff-file> [--kind <claude|codex|agy>] [--model <model>] [--direction right|down|tab]
+  --kind       agent CLI to launch: claude, codex, or agy (default: auto-detected from REX_BLOCK program_status)
+  --model      model name passed via --model <model> to the agent CLI
+  --direction  right or down splits the calling pane; tab opens a new tab (window) in the same session
+               (default: right; focus stays in the calling pane)
+
+Passes the full contents of <handoff-file> as the initial prompt (positional after -- for claude, positional for codex, -i for agy).
+For --kind codex, prepends --approve-for-me.
+Try inside the sandbox first; retry outside only on operation not permitted / Rex socket connection errors.
+EOF
+  exit 0
 }
 
 map_app_to_kind() {
@@ -57,8 +75,7 @@ while (($# > 0)); do
       shift 2
       ;;
     -h|--help)
-      sed -n '2,11p' "$0"
-      exit 0
+      print_help
       ;;
     -*)
       echo "Unknown option: $1" >&2
@@ -85,9 +102,9 @@ if ((kind_set)); then
 fi
 
 case "$direction" in
-  right|down) ;;
+  right|down|tab) ;;
   *)
-    echo "Invalid --direction: $direction (expected right or down)" >&2
+    echo "Invalid --direction: $direction (expected right, down, or tab)" >&2
     exit 2
     ;;
 esac
@@ -143,8 +160,12 @@ if [[ -n "$model" ]]; then
   agent_cmd+=("--model" "$model")
 fi
 case "$kind" in
-  claude|codex)
+  codex)
     agent_cmd+=("$prompt_text")
+    ;;
+  claude)
+    # "--" keeps prompt text from being parsed as an option or swallowed by variadic flags
+    agent_cmd+=("--" "$prompt_text")
     ;;
   agy)
     agent_cmd+=("-i" "$prompt_text")
@@ -152,19 +173,19 @@ case "$kind" in
 esac
 
 case "$direction" in
-  right) rex_split="right" ;;
-  down) rex_split="below" ;;
+  right) rex_args=(split -b "$REX_BLOCK" --split right) ;;
+  down) rex_args=(split -b "$REX_BLOCK" --split below) ;;
+  tab) rex_args=(run -s "$REX_BLOCK") ;;
 esac
+rex_args+=(-c "$cwd" --interactive --label "$label" --focus=false --json -- "${agent_cmd[@]}")
 
-split_args=(split -b "$REX_BLOCK" --split "$rex_split" -c "$cwd" --interactive --label "$label" --focus=false --json -- "${agent_cmd[@]}")
-
-split_out=$(rex "${split_args[@]}" 2>&1) || {
-  printf 'rex split failed:\n%s\n' "$split_out" >&2
+split_out=$(rex "${rex_args[@]}" 2>&1) || {
+  printf 'rex %s failed:\n%s\n' "${rex_args[0]}" "$split_out" >&2
   exit 1
 }
 block=$(printf '%s\n' "$split_out" | jq -r '.block_ids[0] // empty' 2>/dev/null || true)
 if [[ -z "$block" ]]; then
-  printf 'Failed to parse block_id from rex split:\n%s\n' "$split_out" >&2
+  printf 'Failed to parse block_id from rex %s:\n%s\n' "${rex_args[0]}" "$split_out" >&2
   exit 1
 fi
 
