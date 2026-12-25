@@ -24,6 +24,8 @@ class TestFetchMyComments(unittest.TestCase):
         self.assertEqual(fmc.normalize_login("@Alice"), "alice")
         self.assertEqual(fmc.normalize_login("coderabbitai[bot]"), "coderabbitai")
         self.assertEqual(fmc.normalize_login(" @CodeRabbitAI[bot] "), "coderabbitai")
+        self.assertEqual(fmc.normalize_login("app/renovate"), "renovate")
+        self.assertEqual(fmc.normalize_login("@app/dependabot[bot]"), "dependabot")
         self.assertEqual(fmc.normalize_login(""), "")
 
         self.assertEqual(fmc.validate_repo("owner/repo.name-1_2"), "owner/repo.name-1_2")
@@ -273,6 +275,48 @@ class TestFetchMyComments(unittest.TestCase):
             with self.assertRaises(fmc.GhCommandError) as exc_ctx2:
                 fmc.run_gh(["api", "user"])
             self.assertIn("timed out", str(exc_ctx2.exception))
+
+    def test_target_user_priority_with_explicit_pr_and_app_bot_author(self) -> None:
+        pr100_comments = [
+            {"id": 1, "in_reply_to_id": None, "user": {"login": "alice"}, "created_at": "2026-12-18T09:00:00Z", "body": "Q"},
+            {"id": 2, "in_reply_to_id": 1, "user": {"login": "me"}, "created_at": "2026-12-18T09:05:00Z", "html_url": "https://github.com/o/r/pull/100#discussion_r2", "body": "Same-PR alice"},
+        ]
+        for i in range(1, 5):
+            pr100_comments.extend([
+                {"id": i * 10, "in_reply_to_id": None, "user": {"login": "coderabbitai[bot]"}, "created_at": f"2026-12-20T10:0{i}:00Z", "body": "Nit"},
+                {"id": i * 10 + 1, "in_reply_to_id": i * 10, "user": {"login": "me"}, "created_at": f"2026-12-20T10:1{i}:00Z", "html_url": f"https://github.com/o/r/pull/100#discussion_r{i * 10 + 1}", "body": f"Bot {i}"},
+            ])
+        responses = {
+            ("api", "user", "--jq", ".login"): "me\n",
+            ("api", "--paginate", "--slurp", "repos/o/r/pulls/100/comments"): json.dumps([pr100_comments]),
+            ("api", "--paginate", "--slurp", "repos/o/r/pulls/98/comments"): json.dumps([[
+                {"id": 90, "in_reply_to_id": None, "user": {"login": "alice"}, "created_at": "2026-12-19T09:00:00Z", "body": "Q"},
+                {"id": 91, "in_reply_to_id": 90, "user": {"login": "me"}, "created_at": "2026-12-19T09:05:00Z", "html_url": "https://github.com/o/r/pull/98#discussion_r91", "body": "Other-PR alice"},
+            ]]),
+            ("api", "--paginate", "--slurp", "repos/o/r/pulls/50/reviews"): json.dumps([[
+                {"user": {"login": "me"}, "submitted_at": "2026-12-17T08:00:00Z", "html_url": "https://github.com/o/r/pull/50#pullrequestreview-50", "body": "LGTM"},
+            ]]),
+        }
+
+        def fake_run_gh(args: list[str]) -> str:
+            if args[:2] == ["pr", "list"]:
+                return json.dumps([{"number": 100, "author": {"login": "me"}}, {"number": 98, "author": {"login": "alice"}}, {"number": 50, "author": {"login": "app/renovate"}}])
+            if args[:2] == ["issue", "list"]:
+                return "[]"
+            return responses.get(tuple(args), "[]")
+
+        buf = io.StringIO()
+        with mock.patch.object(fmc, "run_gh", side_effect=fake_run_gh), contextlib.redirect_stdout(buf):
+            fmc.main(["--repo", "o/r", "--pr", "100", "--target-user", "alice", "--limit", "3"])
+        headers = [ln for ln in buf.getvalue().splitlines() if ln.startswith("#") and not ln.startswith("# ")]
+        self.assertEqual([h.split()[1] + " " + h.split()[2] for h in headers], ["[review_reply to=@alice]", "[review_reply to=@alice]", "[review_reply to=@coderabbitai[bot]]"])
+        self.assertTrue(headers[0].startswith("#100 ") and headers[1].startswith("#98 "))
+
+        buf2 = io.StringIO()
+        with mock.patch.object(fmc, "run_gh", side_effect=fake_run_gh), contextlib.redirect_stdout(buf2):
+            fmc.main(["--repo", "o/r", "--target-user", "renovate[bot]", "--limit", "2"])
+        headers2 = [ln for ln in buf2.getvalue().splitlines() if ln.startswith("#") and not ln.startswith("# ")]
+        self.assertTrue(headers2[0].startswith("#50 [review_body to=@app/renovate]"))
 
 
 if __name__ == "__main__":
