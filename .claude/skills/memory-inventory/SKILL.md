@@ -46,7 +46,7 @@ memory ディレクトリを特定してバックアップを取る（特定で�
 
 ## Phase 2 — 事実・鮮度・重複の検証
 
-全トピックの frontmatter と本文を取得し、外部の事実・指示書・現行モデルの前提と照合する（推測で確定させず、確認不能な項目は「未検証」として分離する）。
+`$MEM_DIR/MEMORY.md`（`dump` の出力には含まれない）と全トピックの frontmatter・本文を取得し、外部の事実・指示書・現行モデルの前提と照合する（推測で確定させず、確認不能な項目は「未検証」として分離する）。
 
 ```bash
 /usr/bin/env python3 -B -I ~/.claude/skills/memory-inventory/scripts/inventory.py dump \
