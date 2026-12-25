@@ -11,8 +11,8 @@ description: "X (Twitter) のポストを xAI Grok API（xsearch CLI）で検索
 
 ```bash
 mise exec --cd ~/ghq/github.com/shifumin/xsearch -- ruby xsearch.rb \
-  [--user @HANDLE ...] \
-  [--exclude @HANDLE ...] \
+  [--user @HANDLE]... \
+  [--exclude @HANDLE]... \
   [--from YYYY-MM-DD] \
   [--to YYYY-MM-DD] \
   [--images] [--videos] \
@@ -23,7 +23,7 @@ mise exec --cd ~/ghq/github.com/shifumin/xsearch -- ruby xsearch.rb \
 
 ## オプション変換ルール
 
-- **ユーザー (`--user` / `--exclude`)**: 複数指定可（`@` は省略可）。`--user` と `--exclude` は同時指定不可のため、両方求められたらユーザーへ確認する
+- **ユーザー (`--user` / `--exclude`)**: 複数指定時はオプションを繰り返す（例: `--user @a --user @b`、`@` は省略可）。`--user` と `--exclude` は同時指定不可のため、両方求められたらユーザーへ確認する
 - **期間 (`--from` / `--to`)**: 相対日付（「今週」「先月」等）や年省略日付（「2/20」等）は必ず `date` コマンドで現在日付を確認してから `YYYY-MM-DD` へ変換する
 - **メディア**: 画像・動画の内容も含める依頼時のみ `--images` / `--videos` を付与
 - **出力指示 (`--system-prompt`)**: 時系列・箇条書き等の指定がある場合のみ付与（既定で日本語回答される）
