@@ -44,6 +44,7 @@ fi
 [ -n "$BASE_REF" ] || { echo "base ブランチを特定できません"; exit 1; }
 
 BASE=$(git merge-base HEAD "origin/$BASE_REF")
+[ -n "$BASE" ] || { echo "merge-base を特定できません"; exit 1; }
 echo "base: $BASE_REF ($BASE)"
 git log --oneline --no-merges "$BASE..HEAD"
 ```
@@ -58,7 +59,8 @@ git log --oneline --no-merges "$BASE..HEAD"
 ```bash
 gh pr view --json reviews,comments -q \
   '"reviews: \(.reviews | length) / comments: \(.comments | length)"' 2>/dev/null || true
-gh api "repos/{owner}/{repo}/pulls/$(gh pr view --json number -q .number)/comments" -q length 2>/dev/null || true
+PR_NUM=$(gh pr view --json number -q .number 2>/dev/null || true)
+[ -n "$PR_NUM" ] && gh api "repos/{owner}/{repo}/pulls/$PR_NUM/comments" -q length 2>/dev/null || true
 ```
 
 （PR 読み取り専用ツールがある環境ではそれを使ってもよい。）1 件以上あれば「force push でインラインコメントの行紐付きが崩れ得るが進めるか」を確認する。
@@ -66,8 +68,11 @@ gh api "repos/{owner}/{repo}/pulls/$(gh pr view --json number -q .number)/commen
 ## 4. backup を作り lease を固定する
 
 ```bash
+BRANCH=$(git branch --show-current)
+[ -n "$BRANCH" ] || { echo "detached HEAD のため中断"; exit 1; }
 BACKUP="backup/${BRANCH}-$(date +%Y%m%d-%H%M%S)"
 git branch "$BACKUP"
+echo "backup: $BACKUP"
 LEASE=""
 if git show-ref --verify --quiet "refs/remotes/origin/$BRANCH"; then
   LEASE=$(git rev-parse "origin/$BRANCH")
@@ -87,14 +92,15 @@ fi
 ## 5. index を解除して変更一覧を得る
 
 ```bash
+: "${BASE:?}" "${BACKUP:?}"
 git reset "$BASE"
 while IFS= read -r -d '' f; do
   git add -N -- "$f"
-done < <(git diff -z --name-only --diff-filter=A "$BASE" "$BACKUP")
+done < <(git diff --no-renames -z --name-only --diff-filter=A "$BASE" "$BACKUP")
 git diff --name-status "$BASE" "$BACKUP"
 ```
 
-- `git reset "$BASE"` で作業ツリーを最終状態のまま残し、ブランチで新規追加されたファイルだけを `-z` 経由で `git add -N` する（`git add -N .` は無関係な未追跡ファイルを巻き込むため禁止）。
+- `git reset "$BASE"` で作業ツリーを最終状態のまま残し、ブランチで新規追加・改名先になったファイルだけを `--no-renames -z` 経由で `git add -N` する（`git add -N .` は無関係な未追跡ファイルを巻き込むため禁止）。
 - 途中で打ち消し合った変更はこの時点で差分に現れず自動除去される。
 - 全体の組み直しを `git rebase -i` で代用しない（コンフリクト解決が要り、tree 一致が崩れやすい）。
 
@@ -129,7 +135,7 @@ git commit -m "..."
   git commit -F "$MSG" && command rm -f "$MSG"
   ```
 - 元メッセージは意図を拾うヒントに留め、まとめた後の diff を見て「なぜそうしたか」を新しく書く。タイトル・本文の言語、文字数、必須トレーラーは元メッセージを引き継がず、手順 6 の規約に合わせる（手順 9 の前に `git log --format=%s "$BASE..HEAD"` で確認）。
-- **1 ファイルに複数意図が混在するとき**: そのコミット時点であるべき内容へ編集して `git add` する。互いに依存する hunk は引き離さず、迷えばファイル単位に寄せる。分割したファイルはそのコミットの直後に `git show "$BACKUP:<file>" >| <file>` で作業ツリーだけ最終状態へ戻す（`git checkout "$BACKUP" -- <file>` は index も書き換え、次のコミットに最終版が混ざるため使わない）。各コミット前に `git diff --cached --quiet && { echo "nothing staged"; exit 1; }` で空ステージを検出し、最後に `git status --porcelain -uno 2>/dev/null` で取りこぼしが無いか確認する。
+- **1 ファイルに複数意図が混在するとき**: そのコミット時点であるべき内容へ編集して `git add` する。互いに依存する hunk は引き離さず、迷えばファイル単位に寄せる。分割したファイルはそのコミットの直後に `git show "${BACKUP:?}:<file>" >| "<file>"` で作業ツリーだけ最終状態へ戻す（`git checkout "$BACKUP" -- <file>` は index も書き換え、次のコミットに最終版が混ざるため使わない）。各コミット前に `git diff --cached --quiet && { echo "nothing staged"; exit 1; }` で空ステージを検出し、最後に `git status --porcelain -uno 2>/dev/null` で取りこぼしが無いか確認する。
 - **pre-commit フック（husky / lint-staged + mise）**: `node` 不在等で失敗したら `mise exec -- git commit ...` へ切り替える（サンドボックス制約がある環境では解除して実行）。
 
 ## 8. tree 一致を検証する（必須）
@@ -144,7 +150,7 @@ git diff --quiet "$BACKUP" HEAD || { echo "最終ツリーに差分あり"; exit
 ## 9. 実物を提示して承認を取る
 
 ```bash
-git log --stat --oneline "$BASE..HEAD"
+git log --stat --oneline "${BASE:?}..HEAD"
 ```
 
 出力をそのまま提示し、以下を添えて push の承認を取る（**承認なしに push しない**）:
@@ -164,7 +170,8 @@ git log --stat --oneline "$BASE..HEAD"
 push 完了後、一致を確認して完了報告する:
 
 ```bash
-[ "$(git rev-parse HEAD)" = "$(git rev-parse '@{u}')" ] && echo "OK: $(git rev-parse --short HEAD)"
+BRANCH=$(git branch --show-current)
+[ "$(git rev-parse HEAD)" = "$(git rev-parse "refs/remotes/origin/${BRANCH:?}")" ] && echo "OK: $(git rev-parse --short HEAD)"
 ```
 
 失敗時はリモートに別変更が入った可能性を伝え、勝手に押し切らない。
@@ -172,7 +179,7 @@ push 完了後、一致を確認して完了報告する:
 一致を確認できたら backup を削除し、SHA を完了報告に書く:
 
 ```bash
-echo "backup: $BACKUP = $(git rev-parse "$BACKUP")"
+echo "backup: ${BACKUP:?} = $(git rev-parse "$BACKUP")"
 git branch -D "$BACKUP"
 ```
 
