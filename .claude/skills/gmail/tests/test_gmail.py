@@ -54,6 +54,23 @@ class TestGmail(unittest.TestCase):
         self.assertIn("token expired", out)
         self.assertEqual(err, "")
 
+        # Hex message ID containing "403" + "author" on exit 1 must not false-positive as AUTH_ERROR.
+        with mock.patch.object(
+            gmail.subprocess,
+            "run",
+            return_value=completed(1, "", "Error: message 19403a8b2c1d4e5f not found for author@example.com"),
+        ):
+            code_nf, _, err_nf = run_cli("get", "19403a8b2c1d4e5f")
+        self.assertEqual(code_nf, 1)
+        self.assertNotIn("AUTH_ERROR", err_nf)
+
+        # Malformed/NDJSON output on exit 0 with mail subject keywords must report parse error, not AUTH_ERROR.
+        ndjson = '{"messages":[{"id":"m1","subject":"token expired"}]}\n{"messages":[]}\n'
+        with mock.patch.object(gmail.subprocess, "run", return_value=completed(0, ndjson)):
+            code_nd, _, err_nd = run_cli("search", "--query", "from:alerts")
+        self.assertEqual(code_nd, 1)
+        self.assertNotIn("AUTH_ERROR", err_nd)
+
     def test_real_auth_errors_return_exit_2(self) -> None:
         err_json = json.dumps({"error": {"code": 403, "message": "Request had insufficientPermissions"}})
         with mock.patch.object(gmail.subprocess, "run", return_value=completed(2, err_json)):
@@ -71,6 +88,16 @@ class TestGmail(unittest.TestCase):
             code0, out0, _ = run_cli("search", "--query", "in:spam", "--format", "table")
         self.assertEqual(code0, 0)
         self.assertEqual(out0.strip(), "対象のメールはありません。")
+
+        # gws >=0.22 prints "No messages found" to stderr with empty stdout.
+        with mock.patch.object(
+            gmail.subprocess,
+            "run",
+            return_value=completed(0, "", "Using keyring backend: keyring\nNo messages found matching query"),
+        ):
+            code0_json, out0_json, _ = run_cli("search", "--query", "in:spam", "--format", "json")
+        self.assertEqual(code0_json, 0)
+        self.assertEqual(json.loads(out0_json)["resultSizeEstimate"], 0)
 
         payload = {
             "messages": [
@@ -90,6 +117,14 @@ class TestGmail(unittest.TestCase):
         self.assertIn("## 迷惑メール", out)
         self.assertIn(r"| 1 | \"Shop \| Official\" <shop@example.com> | Sale Now \| 50% | Bad \| Date | `m1` |".replace(r"\"", '"'), out)
         self.assertIn("（全 80 件中、最新 1 件を表示）", out)
+
+        # Warn when hitting --max even if resultSizeEstimate is omitted or not > shown.
+        capped = {"messages": [{"id": "m1", "subject": "   "}, {"id": "m2", "subject": "B"}]}
+        with mock.patch.object(gmail.subprocess, "run", return_value=completed(0, json.dumps(capped))):
+            code_cap, out_cap, _ = run_cli("search", "--query", "is:unread", "--max", "2", "--format", "table")
+        self.assertEqual(code_cap, 0)
+        self.assertIn("| (件名なし) |", out_cap)
+        self.assertIn("（取得上限 2 件に達したため、未表示のメールがある可能性があります）", out_cap)
 
     def test_search_resolves_custom_user_labels_only_when_needed(self) -> None:
         calls: list[list[str]] = []
@@ -131,13 +166,17 @@ class TestGmail(unittest.TestCase):
             "labelIds": ["INBOX", "UNREAD"],
             "payload": {
                 "headers": [
-                    {"name": "Subject", "value": "Report"},
+                    {"name": "Subject", "value": "   "},
                     {"name": "From", "value": "sender@example.com"},
                     {"name": "To", "value": "recipient@example.com"},
                     {"name": "Date", "value": "Fri, 20 Nov 2026 00:00:00 +0000"},
                 ],
                 "mimeType": "multipart/mixed",
                 "parts": [
+                    {
+                        "mimeType": "text/plain",
+                        "body": {"data": b64url("  \r\n  ")},
+                    },
                     {
                         "mimeType": "text/html",
                         "body": {
@@ -162,6 +201,7 @@ class TestGmail(unittest.TestCase):
             code, out, err = run_cli("get", "m1", "--max-body", "5")
 
         self.assertEqual(code, 0, err)
+        self.assertIn("- **件名**: (件名なし)", out)
         self.assertNotIn("HiddenTitle", out)
         self.assertNotIn("LEAKED_ATTACHED_EML_BODY", out)
         self.assertIn("Hello\n...(省略)", out)
@@ -220,12 +260,13 @@ class TestGmail(unittest.TestCase):
         def auth_fail_run(cmd: list[str], **kwargs) -> subprocess.CompletedProcess[str]:
             nonlocal calls
             calls += 1
-            return completed(2, json.dumps({"error": {"code": 401, "message": "Failed to get token"}}))
+            return completed(2, "", "Using keyring backend: keyring\nError: Gmail auth failed")
 
         with mock.patch.object(gmail.subprocess, "run", side_effect=auth_fail_run):
-            code, _, _ = run_cli("trash", "s1", "s2", "s3")
+            code, _, err_auth = run_cli("trash", "s1", "s2", "s3")
         self.assertEqual(code, 2)
         self.assertEqual(calls, 1)
+        self.assertIn("AUTH_ERROR", err_auth)
 
         def partial_fail_run(cmd: list[str], **kwargs) -> subprocess.CompletedProcess[str]:
             params = json.loads(cmd[cmd.index("--params") + 1])

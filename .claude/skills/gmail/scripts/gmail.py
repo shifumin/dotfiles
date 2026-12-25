@@ -53,6 +53,7 @@ JA_TO_SYSTEM_LABEL = {ja: lid for lid, ja in LABEL_JA.items()}
 
 AUTH_ERROR_MARKERS = (
     "Failed to get token",
+    "Gmail auth failed",
     "insufficientPermissions",
     "ACCESS_TOKEN_SCOPE_INSUFFICIENT",
     "invalid_grant",
@@ -60,6 +61,7 @@ AUTH_ERROR_MARKERS = (
     "401 Unauthorized",
     "token expired",
 )
+AUTH_403_CONTEXT_RE = re.compile(r"\b(?:permissions?|scopes?|auth(?:enticat\w*|oriz\w*)?|oauth)\b")
 
 
 class _TextExtractor(HTMLParser):
@@ -99,7 +101,7 @@ def is_auth_error(text: str) -> bool:
     lower = text.lower()
     if any(m.lower() in lower for m in AUTH_ERROR_MARKERS):
         return True
-    if "403" in text and ("permission" in lower or "scope" in lower or "auth" in lower):
+    if re.search(r"\b403\b", text) and AUTH_403_CONTEXT_RE.search(lower):
         return True
     return False
 
@@ -145,24 +147,20 @@ def run_gws(args: list[str], *, allow_no_messages_text: bool = False) -> tuple[A
     # Only scan combined output for auth markers when the CLI failed; otherwise
     # normal mail subjects/bodies containing "token expired" etc. would false-positive.
     if proc.returncode != 0:
-        if is_auth_error(combined):
+        if proc.returncode == 2 or is_auth_error(combined):
             print(f"AUTH_ERROR: 認証エラーです（自動再認証は行いません）:\n{combined[-500:]}", file=sys.stderr)
             return None, 2
         print(f"ERROR: gws 実行に失敗しました (exit {proc.returncode}):\n{combined[-500:]}", file=sys.stderr)
         return None, 1
 
-    if not stdout:
-        return None, 0
-
     if json_ok:
         return parsed, 0
 
-    if allow_no_messages_text and "no messages" in stdout.lower():
+    if allow_no_messages_text and "no messages" in combined.lower():
         return {"messages": [], "resultSizeEstimate": 0}, 0
 
-    if is_auth_error(combined):
-        print(f"AUTH_ERROR: 認証エラーです（自動再認証は行いません）:\n{combined[-500:]}", file=sys.stderr)
-        return None, 2
+    if not stdout:
+        return None, 0
 
     print(f"ERROR: gws 出力の JSON パースに失敗しました:\n{stdout[-300:]}", file=sys.stderr)
     return None, 1
@@ -286,14 +284,11 @@ def extract_body_and_attachments(payload: dict[str, Any]) -> tuple[str, list[dic
                 walk(child)
 
     walk(payload)
-    if plain_parts:
-        text = "\n".join(p.strip() for p in plain_parts if p.strip()).strip()
-    elif html_parts:
+    text = "\n".join(p.strip() for p in plain_parts if p.strip()).strip()
+    if not text and html_parts:
         parser = _TextExtractor()
         parser.feed("\n".join(html_parts))
         text = parser.get_text()
-    else:
-        text = ""
     return text, attachments
 
 
@@ -319,6 +314,13 @@ def _maybe_load_user_labels(label_lists: list[list[str]]) -> dict[str, str]:
         return {}
     id_to_name, _, code = fetch_user_label_maps()
     return id_to_name if code == 0 else {}
+
+
+def _print_truncation_note(shown: int, max_results: int, estimate: Any) -> None:
+    if isinstance(estimate, int) and estimate > shown:
+        print(f"\n（全 {estimate} 件中、最新 {shown} 件を表示）")
+    elif shown >= max_results:
+        print(f"\n（取得上限 {max_results} 件に達したため、未表示のメールがある可能性があります）")
 
 
 def cmd_search(args: argparse.Namespace) -> int:
@@ -348,7 +350,7 @@ def cmd_search(args: argparse.Namespace) -> int:
         normalized.append({
             "id": msg.get("id", ""),
             "from": msg.get("from", ""),
-            "subject": msg.get("subject", "(件名なし)") or "(件名なし)",
+            "subject": (msg.get("subject") or "").strip() or "(件名なし)",
             "date": format_jst(msg.get("date", "")),
             "labels": translate_labels(labels_raw, user_label_map),
         })
@@ -373,8 +375,7 @@ def cmd_search(args: argparse.Namespace) -> int:
         print("|---:|---|---|---|---|")
         for idx, m in enumerate(normalized, start=1):
             print(f"| {idx} | {escape_cell(m['from'])} | {escape_cell(m['subject'])} | {escape_cell(m['date'])} | `{m['id']}` |")
-        if isinstance(estimate, int) and estimate > len(normalized):
-            print(f"\n（全 {estimate} 件中、最新 {len(normalized)} 件を表示）")
+        _print_truncation_note(len(normalized), args.max, estimate)
         return 0
 
     # markdown (default search output)
@@ -391,8 +392,7 @@ def cmd_search(args: argparse.Namespace) -> int:
         if args.labels and m["labels"]:
             print(f"- **Labels**: {', '.join(m['labels'])}")
         print("\n---")
-    if isinstance(estimate, int) and estimate > len(normalized):
-        print(f"\n（全 {estimate} 件中、最新 {len(normalized)} 件を表示）")
+    _print_truncation_note(len(normalized), args.max, estimate)
     return 0
 
 
@@ -420,7 +420,7 @@ def cmd_get(args: argparse.Namespace) -> int:
     labels_ja = translate_labels(raw_labels, user_label_map)
 
     print("## メール詳細\n")
-    print(f"- **件名**: {headers.get('subject') or '(件名なし)'}")
+    print(f"- **件名**: {(headers.get('subject') or '').strip() or '(件名なし)'}")
     print(f"- **From**: {headers.get('from') or '-'}")
     print(f"- **To**: {headers.get('to') or '-'}")
     print(f"- **Date**: {format_jst(headers.get('date', ''))}")
