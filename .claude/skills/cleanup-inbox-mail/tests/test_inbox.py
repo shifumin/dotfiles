@@ -340,6 +340,58 @@ class TestInbox(unittest.TestCase):
         # State is preserved when rejected before running jobs
         self.assertTrue(self.state.exists())
 
+    def test_cross_category_overlap_is_not_double_counted_or_archived_when_keeping_purchases(self) -> None:
+        shared = {
+            "id": "p_shared",
+            "from": "Shop <order@shop.example>",
+            "subject": "Order receipt",
+            "date": "Fri, 20 Nov 2026 02:00:00 +0000",
+        }
+        promo_only = {
+            "id": "m_only",
+            "from": "Sale <news@shop.example>",
+            "subject": "Winter sale",
+            "date": "Fri, 20 Nov 2026 03:00:00 +0000",
+        }
+
+        def fake_fetch(cmd: list[str], **kwargs) -> subprocess.CompletedProcess[str]:
+            query = cmd[cmd.index("--query") + 1]
+            if query == "category:purchases is:unread":
+                return completed(0, json.dumps({"messages": [shared]}))
+            if query == "category:promotions is:unread":
+                return completed(0, json.dumps({"messages": [promo_only, shared]}))
+            return completed(0, "", "No messages found")
+
+        with mock.patch.object(inbox.subprocess, "run", side_effect=fake_fetch):
+            code_f, out_f, err_f = run_cli("fetch")
+
+        self.assertEqual(code_f, 0, err_f)
+        self.assertTrue(out_f.strip().endswith("COUNTS spam=0 purchases=1 social=0 promotions=1"))
+        self.assertEqual(
+            json.loads(self.state.read_text()),
+            {"spam": [], "purchases": ["p_shared"], "social": [], "promotions": ["m_only"]},
+        )
+
+        calls: list[list[str]] = []
+
+        def fake_apply(cmd: list[str], **kwargs) -> subprocess.CompletedProcess[str]:
+            calls.append(cmd)
+            if is_verify_list_cmd(cmd):
+                # p_shared was kept via omitted `purchases`, so Gmail still returns it in promotions unread list
+                return completed(0, json.dumps({"messages": [{"id": "p_shared"}]}))
+            return completed(0, "{}")
+
+        with mock.patch.object(inbox.subprocess, "run", side_effect=fake_apply):
+            code_a, out_a, err_a = run_cli("apply", "spam", "social", "promotions")
+
+        self.assertEqual(code_a, 0, err_a)
+        write_cmds = [" ".join(c) for c in calls if not is_verify_list_cmd(c)]
+        self.assertEqual(len(write_cmds), 1)
+        self.assertIn('"ids": ["m_only"]', write_cmds[0])
+        self.assertNotIn("p_shared", write_cmds[0])
+        self.assertIn("- **プロモーションアーカイブ**: 1件 ✅", out_a)
+        self.assertNotIn("新着", out_a)
+
     def test_help_exits_0(self) -> None:
         code, out, err = run_cli("--help")
         self.assertEqual(code, 0, err)

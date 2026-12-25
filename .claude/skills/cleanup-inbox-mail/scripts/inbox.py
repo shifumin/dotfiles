@@ -278,17 +278,25 @@ def fetch_all(cats: list[str]) -> dict[str, list[dict[str, Any]]]:
         return {}
 
     def run(c: str) -> list[dict[str, Any]]:
-        seen: set[str] = set()
+        return sorted(triage(CATS[c][1]), key=_sort_key, reverse=True)
+
+    with ThreadPoolExecutor(max_workers=len(cats)) as ex:
+        raw = dict(zip(cats, ex.map(run, cats)))
+
+    # Deduplicate across categories in `cats` (ORDER) priority so a message matching
+    # e.g. both `category:purchases` and `category:promotions` is neither double-counted
+    # nor archived via `promotions` when the user asks to keep `purchases`.
+    seen: set[str] = set()
+    deduped: dict[str, list[dict[str, Any]]] = {}
+    for c in cats:
         unique: list[dict[str, Any]] = []
-        for m in sorted(triage(CATS[c][1]), key=_sort_key, reverse=True):
+        for m in raw[c]:
             mid = m["id"]
             if mid not in seen:
                 seen.add(mid)
                 unique.append(m)
-        return unique
-
-    with ThreadPoolExecutor(max_workers=len(cats)) as ex:
-        return dict(zip(cats, ex.map(run, cats)))
+        deduped[c] = unique
+    return deduped
 
 
 def link(cat: str, msg_id: str) -> str:
@@ -516,6 +524,7 @@ def apply(selected_cats: list[str] | None = None, excluded_ids: set[str] | None 
 
     print("## クリーンアップ完了\n")
     has_failure = False
+    known_fetched_ids = {mid for cat_ids in state.values() for mid in cat_ids}
     for c in target_cats:
         orig_ids = state[c]
         ids = target_ids_by_cat[c]
@@ -526,8 +535,8 @@ def apply(selected_cats: list[str] | None = None, excluded_ids: set[str] | None 
             continue
         now, has_more = after.get(c, (set(), False))
         left = [i for i in ids if i in now]
-        # Exclude all originally fetched IDs so intentionally excluded messages are not counted as new arrivals.
-        unprocessed = len(now - set(orig_ids))
+        # Exclude all originally fetched IDs (across categories) so excluded messages/categories are not counted as new arrivals.
+        unprocessed = len(now - known_fetched_ids)
         if left:
             has_failure = True
             line = f"- **{LABELS[c]}**: {len(ids) - len(left)}件 ✅ / 失敗 {len(left)}件 ❌ ({', '.join(left)})"
