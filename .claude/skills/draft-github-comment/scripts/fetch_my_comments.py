@@ -5,8 +5,8 @@ Usage:
   /usr/bin/env python3 -B -I fetch_my_comments.py --repo <owner/repo> [--pr N] [--target-user LOGIN] [--limit 10] [--max-prs 15]
 
 Priority order:
-  1. Comments in --pr (PR or Issue number, if given)
-  2. Replies/comments addressed to --target-user in recent PRs/Issues involving the user (if given)
+  1. Replies/comments addressed to --target-user (if given), prioritizing --pr first
+  2. Other comments in --pr (PR or Issue number, if given)
   3. Other recent PR review replies, review bodies, and issue comments by the user
 """
 
@@ -39,6 +39,8 @@ class GhCommandError(RuntimeError):
 
 def normalize_login(raw: str) -> str:
     s = (raw or "").strip().lstrip("@").lower()
+    if s.startswith("app/"):
+        s = s[4:]
     if s.endswith("[bot]"):
         s = s[:-5]
     return s
@@ -416,8 +418,8 @@ def main(argv: list[str] | None = None) -> None:
     collected.sort(key=lambda x: x["created_at"], reverse=True)
     collected.sort(
         key=lambda x: (
-            0 if (args.pr is not None and x["pr"] == args.pr) else 1,
             0 if (target_norm and normalize_login(x["target_user"]) == target_norm) else 1,
+            0 if (args.pr is not None and x["pr"] == args.pr) else 1,
         )
     )
 
