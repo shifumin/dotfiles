@@ -38,8 +38,8 @@ diff から直接依存と推移的依存（新規追加と引き込み元・削
 # RubyGems（対象バージョンの source_code_uri / changelog_uri・公開経過日数・required_ruby_version/authors 変化・yanked）
 /usr/bin/env python3 -B -I ~/.claude/skills/review-library-update/scripts/check_package.py rubygems "<gem>" --old "<old>" --new "<new>"
 
-# GitHub Advisory Database（解消 / 残存 / 新規混入を比較。範囲指定ではなく解決済みバージョン、SHA 固定 Action は対応タグを渡す）
-/usr/bin/env python3 -B -I ~/.claude/skills/review-library-update/scripts/check_package.py advisories --ecosystem <npm|rubygems|actions> --package "<pkg>" --old "<old>" --new "<new>"
+# GitHub Advisory Database（解消 / 残存 / 新規混入を比較。範囲指定ではなく解決済みバージョン、SHA 固定・メジャータグ指定 Action は解決先のリリースタグを渡す）
+/usr/bin/env python3 -B -I ~/.claude/skills/review-library-update/scripts/check_package.py advisories --ecosystem <npm|rubygems|actions|pip|go|rust|composer|maven|nuget> --package "<pkg>" --old "<old>" --new "<new>"
 ```
 
 ### 全中間リリースの変更確認（優先順）
