@@ -28,9 +28,29 @@ import urllib.request
 from typing import Any
 
 INSTALL_SCRIPT_KEYS = ("preinstall", "install", "postinstall")
+NPM_VIEW_FIELDS = (
+    "name",
+    "version",
+    "time",
+    "deprecated",
+    "engines",
+    "peerDependencies",
+    "peerDependenciesMeta",
+    "repository",
+    "maintainers",
+    "scripts",
+    "dist",
+    "_npmUser",
+    "_npmUser.trustedPublisher",
+)
 RANGE_CHARS_RE = re.compile(r"[\^~><*|]")
 COMMIT_SHA_RE = re.compile(r"^[0-9a-fA-F]{40}$")
+LEADING_V_RE = re.compile(r"^[vV](?=[0-9])")
 GEM_PLATFORM_SPLIT_RE = re.compile(r"^(?P<number>[0-9][0-9A-Za-z.]*)-(?P<platform>[A-Za-z0-9_.-]+)$")
+GEM_PLATFORM_OS_RE = re.compile(
+    r"(?:^|-)(?:aix|bitrig|cygwin|dalvik|darwin|dotnet|emscripten|freebsd|hpux|java|jruby|linux|macruby|mingw|mswin|netbsd|openbsd|ruby|solaris|wasi)(?:[-_0-9.]|$)",
+    re.IGNORECASE,
+)
 
 
 def emit(payload: dict[str, Any]) -> None:
@@ -55,6 +75,22 @@ def validate_exact_version(raw: str | None, label: str, *, reject_sha: bool = Fa
             f"{label} にコミット SHA（{val[:12]}...）は使えません。対応するリリースタグ（例: v4.2.0）を指定してください"
         )
     return val
+
+
+def split_rubygem_spec(ver_spec: str) -> tuple[str, str | None]:
+    cleaned = LEADING_V_RE.sub("", ver_spec)
+    m = GEM_PLATFORM_SPLIT_RE.match(cleaned)
+    if m and GEM_PLATFORM_OS_RE.search(m.group("platform")):
+        plat = m.group("platform")
+        return m.group("number"), (None if plat.lower() == "ruby" else plat)
+    return cleaned, None
+
+
+def normalize_advisory_version(ecosystem: str, ver: str) -> str:
+    if ecosystem == "rubygems":
+        num, _ = split_rubygem_spec(ver)
+        return num
+    return LEADING_V_RE.sub("", ver)
 
 
 def parse_iso_utc(raw: str | None) -> dt.datetime | None:
@@ -152,16 +188,25 @@ def extract_npm_user(raw: Any) -> str | None:
     return None
 
 
-def extract_trusted_publisher(raw: Any) -> str | None:
-    if not isinstance(raw, dict):
+def extract_trusted_publisher(manifest: Any) -> str | None:
+    if not isinstance(manifest, dict):
         return None
-    tp = raw.get("trustedPublisher")
+    tp = manifest.get("_npmUser.trustedPublisher")
+    if tp is None and isinstance(manifest.get("_npmUser"), dict):
+        tp = manifest["_npmUser"].get("trustedPublisher")
     if isinstance(tp, dict):
         tp_id = str(tp.get("id") or "").strip()
         return tp_id or "enabled"
     if tp:
         return str(tp)
     return None
+
+
+def fetch_npm_manifest(prefix: list[str], spec: str) -> tuple[Any, str | None]:
+    data, err = run_json_cmd([*prefix, "view", spec, *NPM_VIEW_FIELDS, "--json"])
+    if err and "Cannot convert undefined or null to object" in err:
+        return run_json_cmd([*prefix, "view", spec, "--json"])
+    return data, err
 
 
 def extract_install_scripts(scripts: Any) -> dict[str, str]:
@@ -183,9 +228,9 @@ def cmd_npm(args: argparse.Namespace) -> int:
     new_spec = f"{pkg}@{new_arg}" if new_arg else pkg
 
     with ThreadPoolExecutor(max_workers=2) as pool:
-        fut_new = pool.submit(run_json_cmd, [*prefix, "view", new_spec, "--json"])
+        fut_new = pool.submit(fetch_npm_manifest, prefix, new_spec)
         fut_old: Future[tuple[Any, str | None]] | None = (
-            pool.submit(run_json_cmd, [*prefix, "view", f"{pkg}@{old_arg}", "--json"])
+            pool.submit(fetch_npm_manifest, prefix, f"{pkg}@{old_arg}")
             if old_arg
             else None
         )
@@ -232,8 +277,8 @@ def cmd_npm(args: argparse.Namespace) -> int:
 
     new_user = extract_npm_user(new_data.get("_npmUser"))
     old_user = extract_npm_user(old_data.get("_npmUser")) if old_data else None
-    new_tp = extract_trusted_publisher(new_data.get("_npmUser"))
-    old_tp = extract_trusted_publisher(old_data.get("_npmUser")) if old_data else None
+    new_tp = extract_trusted_publisher(new_data)
+    old_tp = extract_trusted_publisher(old_data) if old_data else None
     new_maintainers = normalize_maintainers(new_data.get("maintainers"))
     old_maintainers = normalize_maintainers(old_data.get("maintainers")) if old_data else []
     new_scripts = extract_install_scripts(new_data.get("scripts"))
@@ -341,20 +386,13 @@ def resolve_rubygem_version(
     *,
     skip_initial_v2: bool = False,
 ) -> tuple[dict[str, Any] | None, str | None, list[dict[str, Any]] | None]:
+    num_spec, plat_spec = split_rubygem_spec(ver_spec)
     if not skip_initial_v2:
-        data, err, code = fetch_rubygem_v2(base, gem_quoted, ver_spec)
+        data, err, code = fetch_rubygem_v2(base, gem_quoted, num_spec, plat_spec)
         if data is not None:
             return data, None, versions_list
         if code != 404:
             return None, err, versions_list
-
-    m = GEM_PLATFORM_SPLIT_RE.match(ver_spec)
-    if m:
-        data, err2, code2 = fetch_rubygem_v2(base, gem_quoted, m.group("number"), m.group("platform"))
-        if data is not None:
-            return data, None, versions_list
-        if code2 not in (404, None):
-            return None, err2, versions_list
 
     # Fallback for platform-only gems (e.g. sorbet-static without a `platform=ruby` build)
     if versions_list is None:
@@ -367,14 +405,14 @@ def resolve_rubygem_version(
 
     candidates = [
         v for v in versions_list
-        if str(v.get("number") or "") == ver_spec
-        or f"{v.get('number')}-{v.get('platform')}" == ver_spec
+        if (str(v.get("number") or "") == num_spec and (plat_spec is None or v.get("platform") == plat_spec))
+        or f"{v.get('number')}-{v.get('platform')}" == num_spec
     ]
     if not candidates:
         return None, f"version not found: {ver_spec}", versions_list
 
     chosen = next((v for v in candidates if v.get("platform") == "ruby"), candidates[0])
-    num = str(chosen.get("number") or ver_spec)
+    num = str(chosen.get("number") or num_spec)
     plat = str(chosen.get("platform") or "") or None
     v2_data, _, _ = fetch_rubygem_v2(base, gem_quoted, num, None if plat == "ruby" else plat)
     return v2_data or chosen, None, versions_list
@@ -411,9 +449,11 @@ def cmd_rubygems(args: argparse.Namespace) -> int:
     old_err: str | None = None
 
     if old_arg:
+        new_num, new_plat = split_rubygem_spec(target_new)
+        old_num, old_plat = split_rubygem_spec(old_arg)
         with ThreadPoolExecutor(max_workers=2) as pool:
-            fut_new = pool.submit(fetch_rubygem_v2, base, gem_quoted, target_new)
-            fut_old = pool.submit(fetch_rubygem_v2, base, gem_quoted, old_arg)
+            fut_new = pool.submit(fetch_rubygem_v2, base, gem_quoted, new_num, new_plat)
+            fut_old = pool.submit(fetch_rubygem_v2, base, gem_quoted, old_num, old_plat)
             new_v2, new_v2_err, new_code = fut_new.result()
             old_v2, old_v2_err, old_code = fut_old.result()
 
@@ -443,7 +483,12 @@ def cmd_rubygems(args: argparse.Namespace) -> int:
 
     nested_meta = new_meta.get("metadata") if isinstance(new_meta.get("metadata"), dict) else {}
     fallback_info = gem_info or {}
-    new_ver = str(new_meta.get("version") or new_meta.get("number") or target_new)
+    new_ver = str(new_meta.get("version") or new_meta.get("number") or split_rubygem_spec(target_new)[0])
+    old_ver = (
+        str(old_meta.get("version") or old_meta.get("number") or split_rubygem_spec(old_arg)[0])
+        if old_meta and old_arg
+        else (split_rubygem_spec(old_arg)[0] if old_arg else None)
+    )
     platform = new_meta.get("platform")
     published_at = new_meta.get("version_created_at") or new_meta.get("created_at")
     age_days = calc_age_days(published_at)
@@ -468,7 +513,7 @@ def cmd_rubygems(args: argparse.Namespace) -> int:
         "status": "ok",
         "ecosystem": "rubygems",
         "gem": gem_name,
-        "old_version": old_arg,
+        "old_version": old_ver,
         "new_version": new_ver,
         "platform": platform,
         "yanked": yanked,
@@ -495,24 +540,30 @@ def extract_first_patched_version(item: dict[str, Any], ecosystem: str, package:
         return None
     pkg_lower = package.lower()
     eco_lower = ecosystem.lower()
-    fallback: str | None = None
+    matched_pkg = False
+    patched_for_pkg: list[str] = []
+    fallback: list[str] = []
     for v in vulns:
         if not isinstance(v, dict):
             continue
+        v_pkg = v.get("package") if isinstance(v.get("package"), dict) else {}
+        v_name = str(v_pkg.get("name") or "").lower()
+        v_eco = str(v_pkg.get("ecosystem") or "").lower()
+        is_target = v_name == pkg_lower and (not v_eco or v_eco == eco_lower)
+        if is_target:
+            matched_pkg = True
         patched = v.get("first_patched_version")
         if isinstance(patched, dict):
             patched = patched.get("identifier")
         patched_str = str(patched).strip() if patched and str(patched).strip() else None
         if not patched_str:
             continue
-        if fallback is None:
-            fallback = patched_str
-        v_pkg = v.get("package") if isinstance(v.get("package"), dict) else {}
-        if str(v_pkg.get("name") or "").lower() == pkg_lower and (
-            not v_pkg.get("ecosystem") or str(v_pkg.get("ecosystem")).lower() == eco_lower
-        ):
-            return patched_str
-    return fallback
+        if is_target and patched_str not in patched_for_pkg:
+            patched_for_pkg.append(patched_str)
+        elif not v_name and patched_str not in fallback:
+            fallback.append(patched_str)
+    chosen = patched_for_pkg if matched_pkg else fallback
+    return ", ".join(chosen) if chosen else None
 
 
 def advisory_identity(item: dict[str, Any]) -> str:
@@ -560,8 +611,10 @@ def cmd_advisories(args: argparse.Namespace) -> int:
         emit({"status": "invalid_argument", "error": "--old または --new の少なくとも一方を指定してください"})
         return 2
 
-    old_ver = validate_exact_version(args.old, "--old", reject_sha=True) if args.old is not None else None
-    new_ver = validate_exact_version(args.new, "--new", reject_sha=True) if args.new is not None else None
+    raw_old = validate_exact_version(args.old, "--old", reject_sha=True) if args.old is not None else None
+    raw_new = validate_exact_version(args.new, "--new", reject_sha=True) if args.new is not None else None
+    old_ver = normalize_advisory_version(args.ecosystem, raw_old) if raw_old is not None else None
+    new_ver = normalize_advisory_version(args.ecosystem, raw_new) if raw_new is not None else None
 
     old_list: list[dict[str, Any]] = []
     new_list: list[dict[str, Any]] = []

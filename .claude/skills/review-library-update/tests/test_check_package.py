@@ -53,27 +53,28 @@ class TestCheckPackage(unittest.TestCase):
                 self.assertEqual(payload["status"], "invalid_argument")
 
     def test_npm_compares_engines_peer_deps_trusted_publisher_and_resolves_tag_time(self) -> None:
+        # Real `npm view --json` collapses `_npmUser` to a formatted string and exposes
+        # `_npmUser.trustedPublisher` only when queried as an explicit field.
         old_manifest = {
+            "name": "pkg",
             "version": "1.0.0",
-            "_npmUser": {
-                "name": "alice",
-                "email": "alice@example.com",
-                "trustedPublisher": {"id": "github"},
-            },
-            "maintainers": [{"name": "alice", "email": "alice@example.com"}],
+            "_npmUser": "GitHub Actions <npm-oidc-no-reply@github.com>",
+            "_npmUser.trustedPublisher": {"id": "github", "oidcConfigId": "oidc:123"},
+            "maintainers": ["alice <alice@example.com>"],
             "scripts": {"test": "vitest"},
             "dist": {"attestations": {"url": "https://registry.npmjs.org/-/npm/v1/attestations/pkg@1.0.0"}},
             "engines": {"node": ">=18"},
             "peerDependencies": {"react": "^18.0.0"},
         }
         new_manifest = {
+            "name": "pkg",
             "version": "2.0.0",
             "deprecated": "Use @scope/new-pkg instead",
             "time": {"1.0.0": "2025-01-01T00:00:00Z", "2.0.0": "2099-01-01T00:00:00Z"},
-            "_npmUser": {"name": "mallory", "email": "mallory@example.com"},
+            "_npmUser": "mallory <mallory@example.com>",
             "maintainers": [
-                {"name": "alice", "email": "alice@example.com"},
-                {"name": "mallory", "email": "mallory@example.com"},
+                "alice <alice@example.com>",
+                "mallory <mallory@example.com>",
             ],
             "scripts": {"postinstall": "node install.js"},
             "dist": {},
@@ -83,7 +84,9 @@ class TestCheckPackage(unittest.TestCase):
         }
 
         def fake_run(cmd: list[str], *, timeout: int = 45):
-            spec = cmd[-2]
+            view_idx = cmd.index("view")
+            spec = cmd[view_idx + 1]
+            self.assertIn("_npmUser.trustedPublisher", cmd)
             if spec == "pkg@v2.0.0":
                 return new_manifest, None
             if spec == "pkg@1.0.0":
@@ -139,9 +142,11 @@ class TestCheckPackage(unittest.TestCase):
             raise AssertionError(f"unexpected url: {url}")
 
         with mock.patch.object(cp, "fetch_http_json", side_effect=fake_http):
-            rc, out = run_cli(["rubygems", "rails", "--old", "7.2.0", "--new", "8.0.0"])
+            rc, out = run_cli(["rubygems", "rails", "--old", "v7.2.0", "--new", "v8.0.0"])
 
         self.assertEqual(rc, 0)
+        self.assertEqual(out["old_version"], "7.2.0")
+        self.assertEqual(out["new_version"], "8.0.0")
         self.assertEqual(out["changelog_uri"], "https://github.com/rails/rails/releases/tag/v8.0.0")
         self.assertEqual(out["required_ruby_version"], {"old": ">= 3.1.0", "new": ">= 3.2.0"})
         self.assertIn("required_ruby_version_changed (>= 3.1.0 -> >= 3.2.0)", out["signals"])
@@ -282,6 +287,64 @@ class TestCheckPackage(unittest.TestCase):
         self.assertEqual(rc_old, 0)
         self.assertEqual(out_old["fixed_by_update"], [])
         self.assertEqual(len(out_old["affecting_old"]), 2)
+
+    def test_advisories_normalizes_v_tags_gem_platforms_and_multi_branch_patches(self) -> None:
+        seen_affects: list[str] = []
+
+        def fake_gh(cmd: list[str], *, timeout: int = 45):
+            affects = next(arg.split("=", 1)[1] for arg in cmd if arg.startswith("affects="))
+            seen_affects.append(affects)
+            if affects == "tj-actions/changed-files@45.0.1":
+                return [[{"ghsa_id": "GHSA-act-1", "vulnerabilities": []}]], None
+            if affects in ("tj-actions/changed-files@45.0.8", "nokogiri@1.16.5"):
+                return [[]], None
+            if affects == "nokogiri@1.16.0":
+                return [[{"ghsa_id": "GHSA-noko-1", "vulnerabilities": []}]], None
+            if affects in ("actionpack@7.2.0", "actionpack@7.2.1", "companion@1.0.0", "companion@1.1.0"):
+                return [[{
+                    "ghsa_id": "GHSA-multi-1",
+                    "vulnerabilities": [
+                        {"package": {"ecosystem": "rubygems", "name": "actionpack"}, "first_patched_version": "7.0.8.5"},
+                        {"package": {"ecosystem": "rubygems", "name": "actionpack"}, "first_patched_version": "7.2.1.1"},
+                        {"package": {"ecosystem": "rubygems", "name": "companion"}, "first_patched_version": None},
+                    ],
+                }]], None
+            if affects == "rails@8.0.0-rc1":
+                return [[]], None
+            raise AssertionError(f"unexpected affects: {affects}")
+
+        with mock.patch.object(cp, "run_json_cmd", side_effect=fake_gh):
+            rc_act, out_act = run_cli([
+                "advisories", "--ecosystem", "actions", "--package", "tj-actions/changed-files",
+                "--old", "v45.0.1", "--new", "v45.0.8",
+            ])
+            rc_gem, out_gem = run_cli([
+                "advisories", "--ecosystem", "rubygems", "--package", "nokogiri",
+                "--old", "1.16.0-x86_64-linux", "--new", "1.16.5-arm64-darwin",
+            ])
+            _, out_multi = run_cli([
+                "advisories", "--ecosystem", "rubygems", "--package", "actionpack",
+                "--old", "7.2.0", "--new", "7.2.1",
+            ])
+            _, out_unpatched = run_cli([
+                "advisories", "--ecosystem", "rubygems", "--package", "companion",
+                "--old", "1.0.0", "--new", "1.1.0",
+            ])
+            rc_rc, _ = run_cli([
+                "advisories", "--ecosystem", "rubygems", "--package", "rails", "--new", "8.0.0-rc1",
+            ])
+
+        self.assertEqual(rc_act, 0)
+        self.assertEqual([a["ghsa_id"] for a in out_act["fixed_by_update"]], ["GHSA-act-1"])
+        self.assertEqual(rc_gem, 0)
+        self.assertEqual(out_gem["old_version"], "1.16.0")
+        self.assertEqual(out_gem["new_version"], "1.16.5")
+        self.assertEqual([a["ghsa_id"] for a in out_gem["fixed_by_update"]], ["GHSA-noko-1"])
+        self.assertEqual(out_gem["new_version_only"], [])
+        self.assertEqual(out_multi["remaining_in_new"][0]["first_patched_version"], "7.0.8.5, 7.2.1.1")
+        self.assertIsNone(out_unpatched["remaining_in_new"][0]["first_patched_version"])
+        self.assertEqual(rc_rc, 0)
+        self.assertIn("rails@8.0.0-rc1", seen_affects)
 
 
 if __name__ == "__main__":
