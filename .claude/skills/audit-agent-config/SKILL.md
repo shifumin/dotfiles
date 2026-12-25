@@ -124,4 +124,5 @@ description: "git 管理下のエージェント設定・指示書（Skill / Rul
 - **Skill / スクリプト**:
   - `name` をディレクトリ名と一致させ、`description` に `: ` や `#` を含む場合はダブルクォートで囲む。変更後は厳格な YAML 検証を通す（`dotfiles` は `mise exec -- ./scripts/validate-skill-frontmatter.sh`、個人 vault は `mise exec -- ./.agents/sync-skills.sh --check`）
   - スキルの追加・改名・削除時はリンク同期と参照更新まで行う（`dotfiles` は `./setup.sh`、個人 vault は `.agents/sync-skills.sh` 実行とリポジトリ全体の旧名 `grep`）
+  - 読み取り・集計・検出をするスクリプトを直したら、実物のデータ（読むだけ。外部サービスは公開情報の読み取りだけ）で変更前と変更後の出力を比べる。どの実物でも差が出ず、実際に起きた記録も無い修正は、想定だけの備えとして取り込まない。比べられなかったときは、その旨を報告に書く
   - 新設・変更したスクリプトには `chmod +x` を付け、構文チェック（`bash -n` / `/usr/bin/env python3 -B -I -c "import ast, pathlib; ..."`）と、変更した動作の確認（実行またはテスト）を行う
