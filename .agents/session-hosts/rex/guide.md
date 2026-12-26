@@ -41,6 +41,7 @@ rex send -s "<block>" -b "<block>" "<本文>" && rex send-key -s "<block>" -b "<
 - `rex block call -s "<block>" -b "<block>" process`: `.last_exit` が `null` なら生存中
 - `rex block call -s "<block>" -b "<block>" program_status`: `.records[0]` の `state`（`working` / `blocked` / `idle` / `done` / `error`）・`title`・`msg`。空配列なら画面で判断する
 - `rex capture -s "<block>" -b "<block>" --trim --unwrap | tail -n 60`: 画面（整形が崩れるなら `--unwrap` なし。長い報告は行数を増やす）
+- 入力欄に文字が見えたら、`rex capture -s "<block>" -b "<block>" --format=vt --trim | grep -a '❯' | tail -n 1 | cat -v` で確かめる。`❯` の後の文字の直前に `^[[2m`（薄い文字）が付いていれば Claude Code が出した次の指示の候補で、打ちかけの入力には付かない
 - 控えを失ったら、`rex session ls` のセッションごとに `rex block ls -s "<セッション ID>" --short=false --json` を見て `label` から探す
 
 ## 見張る

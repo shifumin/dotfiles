@@ -39,6 +39,7 @@ herdr agent prompt "<agent>" "<本文>" --wait --until working --until blocked -
 
 - `herdr agent get "<agent>"`: 状態と今の pane ID（見つからなければ終了している）
 - `herdr agent read "<agent>" --source recent-unwrapped --lines 60`: 画面（空のときや承認ダイアログを見るときは `--source visible`。長い報告は行数を増やす）
+- 入力欄に文字が見えたら、`herdr agent read "<agent>" --source visible --format ansi | grep -a '❯' | tail -n 1 | cat -v` で確かめる。`❯` の後の文字の直前に `^[[2m`（薄い文字）が付いていれば Claude Code が出した次の指示の候補で、打ちかけの入力には付かない
 - 終了してペインだけ残っていれば `herdr pane read "<pane>" --source recent-unwrapped --lines 60`
 - 控えを失ったら `herdr agent list` から探す
 
