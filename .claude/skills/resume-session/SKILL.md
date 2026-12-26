@@ -25,22 +25,13 @@ PR 番号やチケットキー（`PROJ-123`）など識別性の高い語を優�
    - 1 件に絞れたら確認せず次へ進む。拮抗していれば上位 3〜5 件を「ツール・ID・最終更新・最初の発言」で示し、選んでもらう
 3. 再開・報告する
    - 検索結果の `cwd` が存在しない場合（削除済み worktree 等）は開かず、ツール・ID・元 `cwd`・ディレクトリ不在の旨を伝えて終える
-   - `test "${HERDR_ENV:-}" = 1` が成り立てば実行する。サンドボックス内で動く（`settings.json` で Herdr のソケットを許可済み）。`PermissionDenied` で落ちたときだけサンドボックス外で再実行する:
-     ```bash
-     ~/.claude/skills/resume-session/scripts/open-in-herdr.sh --tool <claude|codex> --id <id> --cwd <検索結果の cwd>
-     ```
-     - 既定は右に分割し、新ペインへフォーカスを移す。向き指定があれば `--direction right|down`、フォーカス維持の希望があれば `--no-focus` を付ける
-     - 出力はパイプで切らない（最終行の `pane=... agent=...` が要約）
-     - 成功時は画面末尾で再開を確認し、ツール・セッション ID・pane ID・エージェント名と何をしていたセッションかを 1〜2 文で報告する。起動失敗や画面エラー時は、開いたペインを勝手に閉じず pane ID・エラー内容・画面末尾を報告する
-   - それ以外で `test -n "${REX_BLOCK:-}"` が成り立てば実行する（Rex 内で Herdr を動かしている場合は上の Herdr を優先）。まずサンドボックス内で実行し、`operation not permitted` やソケット接続エラーで落ちたときだけサンドボックス外で再実行する:
-     ```bash
-     ~/.claude/skills/resume-session/scripts/open-in-rex.sh --tool <claude|codex> --id <id> --cwd <検索結果の cwd>
-     ```
-     - 既定は右に分割。向き指定があれば `--direction right|down`、フォーカス維持の希望があれば `--no-focus` を付ける。出力はパイプで切らない（最終行の `block=...` が要約）
-     - 成功時は画面末尾で再開を確認し、ツール・セッション ID・ブロック ID と何をしていたセッションかを 1〜2 文で報告する。起動失敗や画面エラー時は、開いたブロックを勝手に閉じずブロック ID・エラー内容・画面末尾を報告する
-   - どちらでもない場合は開かず、再開コマンド（`claude --resume <id>` / `codex resume <id>`。`cwd` が違えば `cd '<cwd>' && ` を前に付ける）を伝える
+   - `~/.agents/session-hosts/detect.sh` を実行し、出力された名前の `~/.agents/session-hosts/<名前>/guide.md` の「開く」の `resume` に、検索結果の `tool`・`id`・`cwd` を渡して開く
+     - 既定は右に開いてフォーカスを移す。場所の指定やフォーカス維持の希望があれば guide の該当オプションを使う
+     - 成功時は画面末尾で再開を確認し、ツール・セッション ID・guide の指定する識別子と、何をしていたセッションかを 1〜2 文で報告する
+     - 起動失敗や画面エラー時は、開いたものを勝手に閉じず識別子・エラー内容・画面末尾を報告する
+   - `none` の場合は開かず、再開コマンド（`claude --resume <id>` / `codex resume <id>`。`cwd` が違えば `cd '<cwd>' && ` を前に付ける）を伝える
 
 ## 注意
 
-- CLI 再開時の `--cwd` には検索結果の `cwd` を渡す。`claude --resume` は別ディレクトリで実行すると見つからない
+- `claude --resume` は元の `cwd` と別のディレクトリで実行するとセッションが見つからない
 - `search-sessions.sh` は呼び出し元の Claude / Codex セッション自身と Codex のサブエージェント（guardian レビュー等）を検索結果から除外する
