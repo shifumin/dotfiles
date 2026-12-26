@@ -13,13 +13,12 @@ die() {
 }
 
 open_usage() {
-  cat <<'USAGE'
-Usage: open.sh brief <file> [options] [-- <agent-arg>...]
+  printf '%s\n' 'Usage: open.sh brief <file> [options] [-- <agent-arg>...]
        open.sh handoff <file> [options] [-- <agent-arg>...]
        open.sh resume <claude|codex> <session-id> [options] [-- <agent-arg>...]
 
   brief    ask a new agent to read <file> and do what it says (default kind: codex)
-  handoff  pass the contents of <file> as the first prompt (default kind: the calling agent's)
+  handoff  pass the contents of <file> as the first prompt (default kind: same as the caller)
   resume   reopen a past session
 
 Options:
@@ -29,8 +28,7 @@ Options:
   --direction <direction>  where to open it (default: right)
   --session <name>         open a tab in this session, creating it if missing (hosts with named sessions only)
   --name <slug>            label (default: derived from the file name, time, or session ID)
-  --no-focus               keep focus in the caller (default for brief and handoff)
-USAGE
+  --no-focus               keep focus in the caller (default for brief and handoff)'
 }
 
 trim_delims() {

@@ -29,7 +29,7 @@ while true; do
       | ($a.agent_status, ($a.title // $a.terminal_title_stripped // $a.terminal_title), $a.pane_id)
       | (. // "") | gsub("[\\r\\n]+"; " ")' 2>/dev/null) ||
       { poll_failed "Unexpected herdr agent get output: $out"; emit_result error; }
-    { IFS= read -r state; IFS= read -r last_title; IFS= read -r pane_id; } <<<"$fields" || true
+    split_lines "$fields" state last_title pane_id
     refuse_self "$pane_id"
     failures=0
     case "$state" in

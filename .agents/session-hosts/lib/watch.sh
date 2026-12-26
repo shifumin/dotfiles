@@ -18,14 +18,12 @@ parse_watch_args() {
         shift 2
         ;;
       -h|--help)
-        cat <<HELP
-$usage
+        printf '%s\n' "$usage
 
 Poll until the agent's turn ends or needs someone, then print STATE=, TITLE=, and MSG= and exit 0.
   --interval         seconds between polls (default: 10)
   --timeout          longest total wait (default: 7200)
-  --startup-timeout  how long an idle agent may stay idle before it counts as finished (default: 60)
-HELP
+  --startup-timeout  how long an idle agent may stay idle before it counts as finished (default: 60)"
         exit 0
         ;;
       -*) printf 'Unknown option: %s\n%s\n' "$1" "$usage" >&2; exit 2 ;;
@@ -41,6 +39,18 @@ HELP
   SECONDS=0
   poll_count=0 failures=0 seen_working=0 elapsed=0
   last_title="" last_msg=""
+}
+
+# Split the lines of $1 into the variables named after it; missing lines become empty.
+# Not a here-string: bash 3.2 needs a writable /tmp or current directory for those.
+split_lines() {
+  local rest="$1"$'\n'
+  shift
+  while (($# > 0)); do
+    printf -v "$1" '%s' "${rest%%$'\n'*}"
+    rest="${rest#*$'\n'}"
+    shift
+  done
 }
 
 emit_result() {
