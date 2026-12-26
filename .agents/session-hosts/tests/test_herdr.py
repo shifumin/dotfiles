@@ -56,7 +56,11 @@ class OpenTest(HerdrTestCase):
         self.assertIn("status=idle", result.stdout)
 
     def test_resume_sends_no_prompt(self):
-        for kind, expected in (("claude", ["--resume", "abc-1"]), ("codex", ["resume", "abc-1"])):
+        for kind, expected in (
+            ("claude", ["--resume", "abc-1"]),
+            ("codex", ["resume", "abc-1"]),
+            ("agy", ["--resume", "abc-1"]),
+        ):
             result = self.open("resume", kind, "abc-1")
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual(self.calls("agent", "start")[0][-3:], ["--", *expected])

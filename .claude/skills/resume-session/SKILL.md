@@ -1,6 +1,6 @@
 ---
 name: resume-session
-description: "過去の Claude Code / Codex セッションを PR番号・チケットキー・キーワードで検索し、Herdr / Rex 内は分割ペインで再開する（外部は再開コマンド案内）。「〇〇をやっていたセッションある？」「前のセッションに戻りたい」「横で開き直して」「resume-session」等で使用。対象外: 引き継ぎ（session-handoff）、振り返り（review-sessions）。"
+description: "過去の Claude Code / Codex / Antigravity セッションを PR番号・チケットキー・キーワードで検索し、Herdr / Rex 内は分割ペイン等で再開する（外部は再開コマンド案内）。「〇〇をやっていたセッションある？」「前のセッションに戻りたい」「横で開き直して」「resume-session」等で使用。対象外: 引き継ぎ（session-handoff）、振り返り（review-sessions）。"
 ---
 
 # 過去セッションを探して再開する
@@ -11,7 +11,7 @@ PR 番号やチケットキー（`PROJ-123`）など識別性の高い語を優�
 
 ## 2. 検索・再開する
 
-1. 検索する（サンドボックス内で動く。ハイフン始まりの語は `--` の後ろに置く）:
+1. 検索する（ハイフン始まりの語は `--` の後ろに置く）:
    ```bash
    ~/.claude/skills/resume-session/scripts/search-sessions.sh <語> [<語>...]
    ```
@@ -25,13 +25,14 @@ PR 番号やチケットキー（`PROJ-123`）など識別性の高い語を優�
    - 1 件に絞れたら確認せず次へ進む。拮抗していれば上位 3〜5 件を「ツール・ID・最終更新・最初の発言」で示し、選んでもらう
 3. 再開・報告する
    - 検索結果の `cwd` が存在しない場合（削除済み worktree 等）は開かず、ツール・ID・元 `cwd`・ディレクトリ不在の旨を伝えて終える
-   - `~/.agents/session-hosts/detect.sh` を実行し、出力された名前の `~/.agents/session-hosts/<名前>/guide.md` の「開く」の `resume` に、検索結果の `tool`・`id`・`cwd` を渡して開く
-     - 既定は右に開いてフォーカスを移す。場所の指定やフォーカス維持の希望があれば guide の該当オプションを使う
-     - 成功時は画面末尾で再開を確認し、ツール・セッション ID・guide の指定する識別子と、何をしていたセッションかを 1〜2 文で報告する
-     - 起動失敗や画面エラー時は、開いたものを勝手に閉じず識別子・エラー内容・画面末尾を報告する
-   - `none` の場合は開かず、再開コマンド（`claude --resume <id>` / `codex resume <id>`。`cwd` が違えば `cd '<cwd>' && ` を前に付ける）を伝える
+   - `~/.agents/session-hosts/detect.sh` を実行する
+     - `none` の場合は開かず、再開コマンド（`claude --resume <id>` / `codex resume <id>` / `agy --resume <id>`。`cwd` が違えば `cd '<cwd>' && ` を前に付ける）を伝える
+     - それ以外は `~/.agents/session-hosts/<出力>/guide.md` の「開く」の `resume` に、検索結果の `tool`・`id`・`cwd` を渡して開く
+       - 既定は右に開いてフォーカスを移す。場所の指定やフォーカス維持の希望があれば guide の該当オプションを使う
+       - 成功時は画面末尾で再開を確認し、ツール・セッション ID・guide の指定する識別子と、何をしていたセッションかを 1〜2 文で報告する
+       - 起動失敗や画面エラー時は、開いたものを勝手に閉じず識別子・エラー内容・画面末尾を報告する
 
 ## 注意
 
 - `claude --resume` は元の `cwd` と別のディレクトリで実行するとセッションが見つからない
-- `search-sessions.sh` は呼び出し元の Claude / Codex セッション自身と Codex のサブエージェント（guardian レビュー等）を検索結果から除外する
+- `agy --resume` は元のモデルを引き継がず、既定のモデルで開く。元のモデルが分かっていれば `--model <model>` を付け（guide・再開コマンドとも同じ）、分からなければ開いたモデル名を報告に添える

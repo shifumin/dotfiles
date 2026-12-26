@@ -9,7 +9,7 @@
 ```bash
 ~/.agents/session-hosts/herdr/open.sh brief <依頼文ファイル> [オプション] [-- <エージェント追加引数...>]
 ~/.agents/session-hosts/herdr/open.sh handoff <引き継ぎファイル> [オプション]
-~/.agents/session-hosts/herdr/open.sh resume <claude|codex> <セッション ID> --cwd <元の cwd> [オプション]
+~/.agents/session-hosts/herdr/open.sh resume <claude|codex|agy> <セッション ID> --cwd <元の cwd> [オプション]
 ```
 
 - `--kind <claude|codex|agy|gemini|...>`: `herdr agent start --kind` の値。省略時、`brief` は `codex`、`handoff` は自分と同じ種別。`codex` には承認・サンドボックス指定がなければ `--approve-for-me` が付く
@@ -27,7 +27,7 @@
 
 ## 送る
 
-「状態と画面」で `idle` / `done` と確かめてから送る。非ゼロ終了や `blocked` の扱いは「開く」と同じ:
+「状態と画面」で `idle` / `done` かつ入力欄に打ちかけの文字がないと確かめてから送る。非ゼロ終了や `blocked` の扱いは「開く」と同じ:
 
 ```bash
 herdr agent prompt "<agent>" "<本文>" --wait --until working --until blocked --timeout 15000
@@ -39,7 +39,7 @@ herdr agent prompt "<agent>" "<本文>" --wait --until working --until blocked -
 
 - `herdr agent get "<agent>"`: 状態と今の pane ID（見つからなければ終了している）
 - `herdr agent read "<agent>" --source recent-unwrapped --lines 60`: 画面（空のときや承認ダイアログを見るときは `--source visible`。長い報告は行数を増やす）
-- 入力欄に文字が見えたら、`herdr agent read "<agent>" --source visible --format ansi | grep -a '❯' | tail -n 1 | cat -v` で確かめる。`❯` の後の文字の直前に `^[[2m`（薄い文字）が付いていれば Claude Code が出した次の指示の候補で、打ちかけの入力には付かない
+- Claude Code の入力欄（`❯`）に文字が見えたら、`herdr agent read "<agent>" --source visible --format ansi | grep -a '❯' | tail -n 1 | cat -v` で確かめる。`❯` の後の文字の直前に `^[[2m`（薄い文字）が付いていれば次の指示の候補で、打ちかけの入力には付かない
 - 終了してペインだけ残っていれば `herdr pane read "<pane>" --source recent-unwrapped --lines 60`
 - 控えを失ったら `herdr agent list` から探す
 

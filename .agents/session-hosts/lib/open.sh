@@ -15,7 +15,7 @@ die() {
 open_usage() {
   printf '%s\n' 'Usage: open.sh brief <file> [options] [-- <agent-arg>...]
        open.sh handoff <file> [options] [-- <agent-arg>...]
-       open.sh resume <claude|codex> <session-id> [options] [-- <agent-arg>...]
+       open.sh resume <claude|codex|agy> <session-id> [options] [-- <agent-arg>...]
 
   brief    ask a new agent to read <file> and do what it says (default kind: codex)
   handoff  pass the contents of <file> as the first prompt (default kind: same as the caller)
@@ -103,7 +103,7 @@ parse_open_args() {
       [[ -z "$kind" ]] || die "--kind cannot be used with resume" 2
       kind="${positional[1]}"
       session_id="${positional[2]}"
-      [[ "$kind" == "claude" || "$kind" == "codex" ]] || die "Cannot resume: $kind (expected claude or codex)" 2
+      [[ "$kind" == "claude" || "$kind" == "codex" || "$kind" == "agy" ]] || die "Cannot resume: $kind (expected claude, codex, or agy)" 2
       [[ "$session_id" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || die "Invalid session ID: $session_id" 2
       [[ "$focus" == "no" ]] && focus=0 || focus=1
       ;;
@@ -142,7 +142,7 @@ prepare_open() {
 build_agent_args() {
   agent_args=()
   case "$purpose:$kind" in
-    resume:claude) agent_args+=(--resume "$session_id") ;;
+    resume:claude|resume:agy) agent_args+=(--resume "$session_id") ;;
     resume:codex) agent_args+=(resume "$session_id") ;;
     *:codex) ((has_approval_arg)) || agent_args+=(--approve-for-me) ;;
   esac

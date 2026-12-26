@@ -82,6 +82,7 @@ class OpenTest(RexTestCase):
         self.assertNotIn("--focus=false", self.calls("split")[0])
         self.assertEqual(self.agent_command("resume", "codex", "abc-123", "--no-focus"), ["codex", "resume", "abc-123"])
         self.assertIn("--focus=false", self.calls("split")[0])
+        self.assertEqual(self.agent_command("resume", "agy", "abc-123"), ["agy", "--resume", "abc-123"])
 
     def test_placement(self):
         for direction, expected in (
@@ -140,7 +141,7 @@ class OpenTest(RexTestCase):
             (["brief", self.brief, "--direction", "left"], "Invalid --direction"),
             (["brief", self.brief, "--direction", "down", "--session", "work"], "cannot be combined"),
             (["brief", self.brief, "--nope"], "Unknown option"),
-            (["resume", "agy", "abc"], "Cannot resume"),
+            (["resume", "vim", "abc"], "Cannot resume"),
             (["resume", "claude", "--", "abc"], "Usage:"),
             (["resume", "claude", "../abc"], "Invalid session ID"),
         ):
