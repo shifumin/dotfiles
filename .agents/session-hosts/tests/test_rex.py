@@ -202,6 +202,32 @@ class WatchTest(RexTestCase):
     def test_agent_without_reports_times_out(self):
         self.assert_state("timeout", [0, {"records": []}], args=("--startup-timeout", "1"))
 
+    def test_system_sleep_does_not_count_toward_timeouts(self):
+        import subprocess
+        from fake_host import host_free_env
+
+        watch_sh = ROOT / "rex/watch.sh"
+        for jump, statuses in (
+            (7210, [self.status("working"), self.status("working", msg="retrying"), self.status("done")]),
+            (90, [[0, {"records": []}], self.status("working"), self.status("done")]),
+        ):
+            (self.dir / "script.json").write_text(
+                __import__("json").dumps({"call program_status": statuses, "call process": [RUNNING]}),
+                encoding="utf-8",
+            )
+            cmd = (
+                f'n=0; sleep() {{ n=$((n+1)); if ((n==1)); then SECONDS=$((SECONDS+{jump})); '
+                f'else SECONDS=$((SECONDS+$1)); fi; }}; source "{watch_sh}" {NEW}'
+            )
+            res = subprocess.run(
+                ["/bin/bash", "-c", cmd],
+                capture_output=True,
+                text=True,
+                env={**host_free_env(), "PATH": self.path, "FAKE_HOST_DIR": str(self.dir), **self.env},
+            )
+            self.assertEqual(res.returncode, 0, res.stderr)
+            self.assertIn("STATE=done\n", res.stdout)
+
     def test_exited_agent(self):
         empty = [0, {"records": []}]
         self.assert_state("gone", empty, process=[0, {"last_exit": {"exit_code": 0}}])

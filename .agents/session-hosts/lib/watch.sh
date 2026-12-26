@@ -37,7 +37,7 @@ Poll until the agent's turn ends or needs someone, then print STATE=, TITLE=, an
   [[ -n "$target" ]] || { echo "$usage" >&2; exit 2; }
 
   SECONDS=0
-  poll_count=0 failures=0 seen_working=0 elapsed=0
+  poll_count=0 failures=0 seen_working=0 elapsed=0 last_sec=0 sleep_skew=0
   last_title="" last_msg=""
 }
 
@@ -53,6 +53,19 @@ split_lines() {
   done
 }
 
+# Update $elapsed from $SECONDS while discounting jumps larger than $1 + $2 (system sleep).
+advance_clock() {
+  local now=$SECONDS delta
+  delta=$((now - last_sec))
+  if ((delta < 0)); then
+    sleep_skew=$((sleep_skew + delta))
+  elif ((delta > $1 + $2)); then
+    sleep_skew=$((sleep_skew + delta - $1))
+  fi
+  last_sec=$now
+  elapsed=$((now - sleep_skew))
+}
+
 emit_result() {
   printf 'STATE=%s\nTITLE=%s\nMSG=%s\n' "$1" "$last_title" "${last_msg:-${2:-}}"
   exit 0
@@ -60,7 +73,7 @@ emit_result() {
 
 begin_poll() {
   poll_count=$((poll_count + 1))
-  elapsed=$SECONDS
+  advance_clock 0 5
 }
 
 # A turn counts as ended once it was seen working, or once it stayed idle through startup.
@@ -79,12 +92,14 @@ poll_failed() {
 }
 
 end_poll() {
-  local deadline=$timeout remaining
-  elapsed=$SECONDS
+  local deadline=$timeout remaining wait_sec
+  advance_clock 1 30
   ((elapsed < timeout)) || emit_result timeout
   if ((!seen_working && elapsed < startup_timeout && startup_timeout < timeout)); then
     deadline=$startup_timeout
   fi
   remaining=$((deadline - elapsed))
-  sleep "$((remaining < interval ? remaining : interval))"
+  wait_sec=$((remaining < interval ? remaining : interval))
+  sleep "$wait_sec"
+  advance_clock "$wait_sec" 5
 }
