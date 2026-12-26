@@ -8,7 +8,7 @@
 #   4. Custom SKILL.md files do not contain unescaped $0-$9 slash-command pitfalls
 #   5. Shell scripts and hooks have executable permissions and valid syntax
 #   6. Python scripts and tests pass AST syntax checks
-#   7. All unit test suites (hooks + skills) pass
+#   7. All unit test suites (hooks + session hosts + skills) pass
 
 set -uo pipefail
 
@@ -153,7 +153,7 @@ PY
 check_unit_tests() {
   local err=0
   local td
-  for td in tests .claude/skills/*/tests; do
+  for td in tests .agents/session-hosts/tests .claude/skills/*/tests; do
     [ -d "$td" ] || continue
     printf '    - %s\n' "$td"
     if ! /usr/bin/env python3 -B -I -m unittest discover -s "$td" -p 'test_*.py'; then
