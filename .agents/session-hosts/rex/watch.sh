@@ -26,7 +26,7 @@ call_block() {
   ((code != 0)) || { seen_block=1; return 0; }
   # "not found" can also mean that the lookup went wrong, so ask the server for every block.
   if ((code == 3)) && listing=$(rex block ls -A -q --short=false 2>/dev/null) &&
-    ! grep -qxF -- "$target" <<<"$listing"; then
+    [[ $'\n'"$listing"$'\n' != *$'\n'"$target"$'\n'* ]]; then
     ((seen_block)) || emit_result not_found "$out"
     emit_result gone
   fi
@@ -42,7 +42,7 @@ while true; do
       ((.records // []) | (map(select((.id // "") == "")) + .)[0] // {}) as $rec
       | ($rec.state, $rec.title, $rec.msg) | (. // "") | gsub("[\\r\\n]+"; " ")' 2>/dev/null) ||
       { poll_failed "Unexpected program_status: $out"; emit_result error; }
-    { IFS= read -r state; IFS= read -r title; IFS= read -r msg; } <<<"$fields" || true
+    split_lines "$fields" state title msg
     ((poll_count > 1)) || initial_state="$state"
 
     if [[ -n "$state" ]]; then
@@ -62,7 +62,7 @@ while true; do
       fields=$(printf '%s\n' "$out" | jq -r '
         (.last_exit.exit_code, .last_exit.error, .foreground.name)
         | (. // "") | tostring | gsub("[\\r\\n]+"; " ")' 2>/dev/null || true)
-      { IFS= read -r exit_code; IFS= read -r exit_error; IFS= read -r foreground; } <<<"$fields" || true
+      split_lines "$fields" exit_code exit_error foreground
       case "$exit_code" in
         "") ;;
         0) emit_result gone ;;

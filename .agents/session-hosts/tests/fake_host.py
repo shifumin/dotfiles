@@ -72,7 +72,7 @@ class HostTestCase(unittest.TestCase):
         path.write_text(f"#!/bin/sh\n{body}\n", encoding="utf-8")
         path.chmod(0o755)
 
-    def run_script(self, name, *args, script=None, env=None):
+    def run_script(self, name, *args, script=None, env=None, cwd=None):
         for old in [*self.dir.glob("*.count"), *self.dir.glob("calls.jsonl")]:
             old.unlink()
         (self.dir / "script.json").write_text(json.dumps(script or {}), encoding="utf-8")
@@ -80,10 +80,16 @@ class HostTestCase(unittest.TestCase):
             [str(ROOT / self.command / name), *map(str, args)],
             capture_output=True,
             text=True,
-            cwd=self.dir,
+            cwd=cwd or self.dir,
             timeout=60,
             env={**host_free_env(), "PATH": self.path, "FAKE_HOST_DIR": str(self.dir), **self.env, **(env or {})},
         )
+
+    def unwritable(self):
+        """Arguments for run_script that leave no writable directory for bash's temporary files."""
+        read_only = self.dir / "read-only"
+        read_only.mkdir(mode=0o555, exist_ok=True)
+        return {"cwd": read_only, "env": {"TMPDIR": str(read_only)}}
 
     def calls(self, *prefix):
         log = self.dir / "calls.jsonl"

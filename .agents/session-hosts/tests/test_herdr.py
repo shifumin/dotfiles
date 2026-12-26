@@ -98,8 +98,8 @@ class OpenTest(HerdrTestCase):
 
 
 class WatchTest(HerdrTestCase):
-    def watch(self, *responses, args=()):
-        result = self.run_script("watch.sh", "worker", *args, script={"agent get": list(responses)})
+    def watch(self, *responses, args=(), **run):
+        result = self.run_script("watch.sh", "worker", *args, script={"agent get": list(responses)}, **run)
         return result, result.stdout.splitlines()[:1]
 
     def test_states(self):
@@ -112,6 +112,12 @@ class WatchTest(HerdrTestCase):
             with self.subTest(expected=expected):
                 self.assertEqual(self.watch(*responses)[1], [f"STATE={expected}"])
         self.assertEqual(self.watch(agent("idle"), args=("--startup-timeout", "1"))[1], ["STATE=idle"])
+
+    def test_no_writable_directory(self):
+        responses = (agent("working", title="T"), agent("done", title="T"))
+        result, state = self.watch(*responses, **self.unwritable())
+        self.assertEqual(state, ["STATE=done"], result.stderr)
+        self.assertIn("TITLE=T", result.stdout)
 
     def test_first_failure_and_own_pane_stop_the_watch(self):
         self.assertEqual(self.watch(error("connection_lost"))[0].returncode, 1)

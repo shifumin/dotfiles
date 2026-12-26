@@ -30,6 +30,14 @@ class DetectTest(unittest.TestCase):
         self.assertEqual(detect(REX_BLOCK=""), "none")
 
 
+class ShellTest(unittest.TestCase):
+    def test_scripts_avoid_here_documents(self):
+        # bash 3.2 writes them to /tmp or the current directory, and a sandbox may allow neither.
+        # Where /tmp is writable the scripts would still pass, so check the source too.
+        found = [str(path) for path in ROOT.rglob("*.sh") if "<<" in path.read_text(encoding="utf-8")]
+        self.assertEqual(found, [])
+
+
 class RexTestCase(HostTestCase):
     command = "rex"
     env = {"REX_BLOCK": ME}
@@ -169,9 +177,9 @@ class WatchTest(RexTestCase):
     def status(self, state, **fields):
         return [0, {"records": [{"id": "", "state": state, **fields}]}]
 
-    def watch(self, *statuses, listing="block:me\nblock:new", process=RUNNING, args=()):
+    def watch(self, *statuses, listing="block:me\nblock:new", process=RUNNING, args=(), **run):
         script = {"call program_status": list(statuses), "call process": [process], "block ls": [[0, listing]]}
-        result = self.run_script("watch.sh", NEW, *args, script=script)
+        result = self.run_script("watch.sh", NEW, *args, script=script, **run)
         return result, dict(line.split("=", 1) for line in result.stdout.splitlines())
 
     def assert_state(self, expected, *statuses, **kwargs):
@@ -215,6 +223,16 @@ class WatchTest(RexTestCase):
         self.assertIn("not found", fields["MSG"])
         result, _ = self.watch(self.MISSING)
         self.assertEqual((result.returncode, result.stdout), (1, ""))
+
+    def test_no_writable_directory(self):
+        run = self.unwritable()
+        self.assert_state("done", self.status("working"), self.status("done", title="T"), **run)
+        self.assert_state("error", self.status("working"), self.MISSING, **run)
+        self.assert_state("gone", self.status("working"), self.MISSING, listing="block:me", **run)
+        exited = [0, {"last_exit": {"exit_code": 0}}]
+        self.assert_state("gone", [0, {"records": []}], process=exited, **run)
+        self.assertIn("Usage:", self.run_script("watch.sh", "--help", **run).stdout)
+        self.assertIn("Usage:", self.run_script("open.sh", "--help", **run).stdout)
 
     def test_connection_failure(self):
         down = [4, "Error: no Rex server is running"]
