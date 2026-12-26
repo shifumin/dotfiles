@@ -59,7 +59,7 @@ cd dotfiles
 ### Coding Agents (shared)
 
 - `.agents/AGENTS.md` - Global rules shared by Claude Code, Codex, and Antigravity (single source of truth; symlinked to `~/.claude/CLAUDE.md` and `~/.gemini/config/AGENTS.md`)
-- `.agents/session-hosts/` - How to open, message, watch, and close agent sessions in each terminal tool (Rex), shared by `delegate-work`, `session-handoff`, and `resume-session` (symlinked to `~/.agents/session-hosts`; see its [README](.agents/session-hosts/README.md))
+- `.agents/session-hosts/` - How to open, message, watch, and close agent sessions in each terminal tool (Rex, Herdr), shared by `delegate-work`, `session-handoff`, and `resume-session` (symlinked to `~/.agents/session-hosts`; see its [README](.agents/session-hosts/README.md))
 - `AGENTS.md` - Project-level rules for the `dotfiles` repository
 - `.claude/output-styles/emma.md` - Persona single source of truth (used directly by Claude Code; embedded into Codex and Antigravity by `.codex/build-agents.sh`)
 - `.codex/AGENTS.md` - **Generated** from `.agents/AGENTS.md` and `emma.md` (symlinked to `~/.codex/AGENTS.md`); never edit it directly
