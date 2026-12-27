@@ -44,4 +44,12 @@ gh pr diff [<number> | <url>]
 
 - ラベル付与や承認などイベント起点の workflow を re-run すると元のイベントのペイロードで再判定されるため、ラベルの付け直しなど新しいイベントで起こし直す
 - 同じ concurrency group の実行を同時に re-run しない（互いにキャンセルされる）
-- 完了待ちは固定秒数の `sleep` ではなく、PR 監視ツール（`watch_pull_request` 等）があればそれを使い、無ければ Claude Code では `Monitor`、CLI では `gh run watch <run-id>` / `gh pr checks --watch` で待つ
+- 完了待ちは固定秒数の `sleep` ではなく、PR 監視ツール（`watch_pull_request` 等）があればそれを使い、無ければポーリングで API 枠を消費しない `gh event listen` で待つ（Claude Code では `Monitor` で実行する）:
+
+  ```bash
+  gh event listen --resource "<PR URL>" --event com.github.pull_request.check_suite.status.changed.v1 --follow --timeout 30m
+  ```
+
+  - 接続前のイベントは届かないため、接続後に一度 `gh pr checks` で現在の状態を確認する
+  - イベントは check suite が 1 つ完了するごとに届くため、受信のたび（タイムアウトの exit 8 でも）`gh pr checks` で残りを確認し、全て完了したら listen を止める
+  - PR に紐づかない単独の workflow run は `gh run watch <run-id>`、Event Streams が使えない環境（プレビュー未有効・GHES 等）の PR は `gh pr checks --watch` で待つ
