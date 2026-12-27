@@ -156,11 +156,6 @@
         "alias": null,
         "showInLauncher": true
       },
-      "company.thebrowser.Browser": {
-        "shortcut": "option+shift+a",
-        "alias": null,
-        "showInLauncher": true
-      },
       "md.obsidian": {
         "shortcut": "option+o",
         "alias": null,
@@ -352,8 +347,5 @@
     "menuBarHidesWhenEmpty": false,
     "hideCurrentEventAfterMinutes": "never",
     "commands": {}
-  },
-  "extensions": {
-    "showInLauncher": true
   }
 }
