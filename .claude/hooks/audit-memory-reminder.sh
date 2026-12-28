@@ -1,12 +1,12 @@
 #!/bin/bash
-# SessionStart (startup): remind to run the memory-inventory skill when this
+# SessionStart (startup): remind to run the audit-memory skill when this
 # project's auto memory needs it. Prints nothing otherwise.
 #
 # Fires when either:
 #   - MEMORY.md is 15KB or larger (60% of the 25KB load limit), or
 #   - 30+ days have passed since the last inventory AND 15+ topic files were
 #     added or updated since then. The last inventory is the mtime of
-#     memory/.inventory-state.md, which memory-inventory writes in Phase 6.
+#     memory/.inventory-state.md, which audit-memory writes in Phase 6.
 # Requiring both conditions in the second rule keeps projects with little
 # memory quiet.
 set -u
@@ -45,4 +45,4 @@ else
 fi
 
 [ -n "$reason" ] || exit 0
-echo "auto memory の棚卸しの時期です（${reason}）。ユーザーへの最初の応答で一度だけ、memory-inventory スキルの実行を提案してください。"
+echo "auto memory の棚卸しの時期です（${reason}）。ユーザーへの最初の応答で一度だけ、audit-memory スキルの実行を提案してください。"

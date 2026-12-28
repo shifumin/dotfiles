@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Unit tests for memory-inventory/scripts/inventory.py."""
+"""Unit tests for audit-memory/scripts/inventory.py."""
 
 from __future__ import annotations
 

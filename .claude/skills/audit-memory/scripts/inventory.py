@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Helper for the memory-inventory skill: backup, measure, dump, and safe archive."""
+"""Helper for the audit-memory skill: backup, measure, dump, and safe archive."""
 
 from __future__ import annotations
 

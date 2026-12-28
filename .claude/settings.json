@@ -93,7 +93,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "bash \"$HOME/.claude/hooks/memory-inventory-reminder.sh\"",
+            "command": "bash \"$HOME/.claude/hooks/audit-memory-reminder.sh\"",
             "timeout": 5
           }
         ]

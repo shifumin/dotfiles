@@ -14,7 +14,7 @@ Scans:
     across repo hierarchy, plus .{claude,agents,gemini}/{rules,agent_docs,skills,commands,output-styles}
   - Skill subdirectories: references/*.md (prose + change tracking) and scripts/* (change tracking)
   - ~/.claude/settings.json and <repo>/.claude/settings*.json for classifier-bypassing allow rules / local allow bloat
-  - ~/.claude/projects/*/memory/ for index/contamination hints (delegates cleanup to memory-inventory)
+  - ~/.claude/projects/*/memory/ for index/contamination hints (delegates cleanup to audit-memory)
 Skips generated files ("GENERATED FILE") unless --include-generated, and skips third-party / vendored
 skills unless --include-third-party.
 """
@@ -265,7 +265,7 @@ def latest_subtree_ts(directory: Path, git_helper: GitHelper, repo_root: str | N
 
 
 def collect_memory_hints(claude_home: Path) -> list[dict[str, Any]]:
-    """Summarize memory directories that have index or prose signals for memory-inventory."""
+    """Summarize memory directories that have index or prose signals for audit-memory."""
     projects_dir = claude_home / "projects"
     if not projects_dir.is_dir():
         return []
@@ -900,7 +900,7 @@ def main(argv: list[str] | None = None) -> int:
             print(f"[{tag}] {r['path']} ({r['lines']}L/{r['bytes']}B{repo_part}) :: {flag_str}")
 
     for hint in memory_hints:
-        print(f"MEMORY_HINT: {hint['mem_dir']} :: {' | '.join(hint['signals'])} (run memory-inventory)")
+        print(f"MEMORY_HINT: {hint['mem_dir']} :: {' | '.join(hint['signals'])} (run audit-memory)")
     for shint in settings_hints:
         print(f"SETTINGS_HINT: {shint['settings_file']} :: {' | '.join(shint['signals'])}")
     return 0

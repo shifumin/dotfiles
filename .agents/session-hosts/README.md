@@ -1,7 +1,7 @@
 # Session hosts
 
 How to open, talk to, watch, and close another agent session in each tool ("host") that can hold one.
-`delegate-work`, `session-handoff`, and `resume-session` decide **what** to do; the folders here are the only place that says **how** a host does it.
+`delegate-work`, `hand-off-session`, and `resume-session` decide **what** to do; the folders here are the only place that says **how** a host does it.
 Linked to `~/.agents/session-hosts` by `setup.sh`. This is not a skill: do not add a `SKILL.md`.
 
 - `detect.sh`: prints the current host's folder name, or `none`

@@ -1,6 +1,6 @@
 ---
 name: resume-session
-description: "過去の Claude Code / Codex / Antigravity セッションを PR番号・チケットキー・キーワードで検索し、Herdr / Rex 内は分割ペイン等で再開する（外部は再開コマンド案内）。「〇〇をやっていたセッションある？」「前のセッションに戻りたい」「横で開き直して」「resume-session」等で使用。対象外: 引き継ぎ（session-handoff）、振り返り（review-sessions）。"
+description: "過去の Claude Code / Codex / Antigravity セッションを PR番号・チケットキー・キーワードで検索し、Herdr / Rex 内は分割ペイン等で再開する（外部は再開コマンド案内）。「〇〇をやっていたセッションある？」「前のセッションに戻りたい」「横で開き直して」「resume-session」等で使用。対象外: 引き継ぎ（hand-off-session）、振り返り（review-sessions）。"
 ---
 
 # 過去セッションを探して再開する

@@ -1,6 +1,6 @@
 ---
 name: audit-agent-config
-description: "git 管理下のエージェント設定・指示書（Skill / Rule / AGENTS.md / Output Style）を監査し、モデル既知の知識や汎用観点の列挙・語彙汚染・冗長・重複・スクリプトのバグを除いて発火条件と固有の手続きへ再設計する。単発改善・定期監査・全件/スキル棚卸し・古い順の連続監査・知識重複のスリム化に対応。対象外: memory（memory-inventory）、会話ログ分析（review-sessions）。"
+description: "git 管理下のエージェント設定・指示書（Skill / Rule / AGENTS.md / Output Style）を監査し、モデル既知の知識や汎用観点の列挙・語彙汚染・冗長・重複・スクリプトのバグを除いて発火条件と固有の手続きへ再設計する。単発改善・定期監査・全件/スキル棚卸し・古い順の連続監査・知識重複のスリム化に対応。対象外: memory（audit-memory）、会話ログ分析（review-sessions）。"
 ---
 
 # エージェント設定・指示書の監査と再設計
@@ -18,7 +18,7 @@ description: "git 管理下のエージェント設定・指示書（Skill / Rul
 | **連続監査** | 「古い順に回して」「まだのスキルを順番に」「利用枠が残っている分だけ」 | 個別の監査が古い `own` スキルから 1 件ずつ |
 
 - **編集境界**: 直接編集するのは個人管理の `dotfiles`・個人リポジトリ・`CLAUDE.local.md` のみ。チーム共有リポジトリの設定は診断と PR 用改善案の提示に留め、vendored / サードパーティスキルも直接編集しない
-- **対象外**: auto memory（`~/.claude/projects/<project>/memory/`、git 管理外）は編集せず `memory-inventory` を案内する
+- **対象外**: auto memory（`~/.claude/projects/<project>/memory/`、git 管理外）は編集せず `audit-memory` を案内する
 - **モデル更新時**: 公式の `prompt-audit`（Claude Code では `/doctor prompt-audit` か `claude-api` スキル）の観点も確認する。古い指示に当てはまっても、ユーザーの好み・環境固有の要件・安全策は残す
 
 ## 調査で集める情報
@@ -53,7 +53,7 @@ description: "git 管理下のエージェント設定・指示書（Skill / Rul
    ```bash
    /usr/bin/env python3 -B -I <SKILL_DIR>/scripts/scan_agent_config.py --workspace . [--extra-root <dir>]
    ```
-   - `MEMORY_HINT:` が出たプロジェクトは `memory-inventory` の実行推奨を報告に添える
+   - `MEMORY_HINT:` が出たプロジェクトは `audit-memory` の実行推奨を報告に添える
    - `SETTINGS_HINT:` が出た設定ファイル（`.claude/settings*.json`）は、Auto mode の分類器をバイパスする広い `permissions.allow` や `settings.local.json` に蓄積した旧許可ルールの整理を編集境界に従って提案・実施する
    - `CLEAN` なら異常なしを報告し、手順 4 で監査日時を記録して終了する
 2. **精査と再設計**: 検出ファイルを編集境界に従い「単発リファクタ手順」で診断・再設計・検証する（`CHANGED(scripts)` や `[skill-ref]` が出たスキルは `scripts/`・`references/` も点検する）

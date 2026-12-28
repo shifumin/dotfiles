@@ -1,6 +1,6 @@
 ---
-name: memory-inventory
-description: "Claude Code の auto memory（~/.claude/projects/<project>/memory/）を実測・鮮度検証し、既知知識や自明化・役割終了・冗長・語彙汚染を棚卸しする（_archive/ 退避で可逆）。「メモリ棚卸し」「メモリを整理して」「memory-inventory」「MEMORY.mdが太ってきた」等で使用。対象外: git 管理下の設定・スキル監査（audit-agent-config）。"
+name: audit-memory
+description: "Claude Code の auto memory（~/.claude/projects/<project>/memory/）を実測・鮮度検証し、既知知識や自明化・役割終了・冗長・語彙汚染を棚卸しする（_archive/ 退避で可逆）。「メモリ棚卸し」「メモリを整理して」「audit-memory」「MEMORY.mdが太ってきた」等で使用。対象外: git 管理下の設定・スキル監査（audit-agent-config）。"
 ---
 
 # auto memory の棚卸し
@@ -13,7 +13,7 @@ auto memory を実測・鮮度検証・既知知識の除外・ユーザー合�
 - 毎セッション自動読込されるのは `MEMORY.md` のみ（先頭 200 行 / 25KB で切り捨て）。目次を正確かつ短く保ち、トピック本文からも既知知識と冗長を排する
 - `~/.claude/projects/` は git 管理外のため、廃止ファイルは `rm` せず `_archive/` へ退避する
 - 本文中の `[[name]]` はファイル名ではなく frontmatter の `name:` を参照する
-- 起動時リマインドは `.claude/hooks/memory-inventory-reminder.sh`（Phase 6 で更新する `.inventory-state.md` の更新時刻を参照）に委ね、書き込みの無い日の過剰な再圧縮は行わない
+- 起動時リマインドは `.claude/hooks/audit-memory-reminder.sh`（Phase 6 で更新する `.inventory-state.md` の更新時刻を参照）に委ね、書き込みの無い日の過剰な再圧縮は行わない
 
 | 操作 | 承認 |
 |:--|:--|
@@ -28,7 +28,7 @@ auto memory を実測・鮮度検証・既知知識の除外・ユーザー合�
 memory ディレクトリを特定してバックアップを取る（特定できない場合は推測せずユーザーへパスを確認する）。
 
 ```bash
-/usr/bin/env python3 -B -I ~/.claude/skills/memory-inventory/scripts/inventory.py backup \
+/usr/bin/env python3 -B -I ~/.claude/skills/audit-memory/scripts/inventory.py backup \
   [--dest-dir "<dir>"] \
   [--project "<path>" | --mem-dir "<path>"]
 ```
@@ -38,7 +38,7 @@ memory ディレクトリを特定してバックアップを取る（特定で�
 ## Phase 1 — 実測
 
 ```bash
-/usr/bin/env python3 -B -I ~/.claude/skills/memory-inventory/scripts/inventory.py measure \
+/usr/bin/env python3 -B -I ~/.claude/skills/audit-memory/scripts/inventory.py measure \
   [--project "<path>" | --mem-dir "<path>"]
 ```
 
@@ -49,7 +49,7 @@ memory ディレクトリを特定してバックアップを取る（特定で�
 `$MEM_DIR/MEMORY.md`（`dump` の出力には含まれない）と全トピックの frontmatter・本文を取得し、外部の事実・指示書・現行モデルの前提と照合する（推測で確定させず、確認不能な項目は「未検証」として分離する）。
 
 ```bash
-/usr/bin/env python3 -B -I ~/.claude/skills/memory-inventory/scripts/inventory.py dump \
+/usr/bin/env python3 -B -I ~/.claude/skills/audit-memory/scripts/inventory.py dump \
   [--project "<path>" | --mem-dir "<path>"]
 ```
 
@@ -85,7 +85,7 @@ memory ディレクトリを特定してバックアップを取る（特定で�
 2. **退避・統合・本文圧縮・昇格**:
    - **退避**: 残す教訓があれば生存側へ移し、他ファイルの `[[name]]` を吸収先へ張り替えてから（吸収先が無ければ外してから）実行する:
      ```bash
-     /usr/bin/env python3 -B -I ~/.claude/skills/memory-inventory/scripts/inventory.py archive \
+     /usr/bin/env python3 -B -I ~/.claude/skills/audit-memory/scripts/inventory.py archive \
        [--project "<path>" | --mem-dir "<path>"] <file.md> [...]
      ```
    - **統合**: 厚い側を残し、薄い側を見出し付きセクションとして末尾へ移してから薄い側を `archive` する
