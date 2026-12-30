@@ -1,8 +1,16 @@
 # dotfiles
 
-Personal dotfiles managed with symlinks.
+Personal macOS (Apple Silicon) dotfiles and coding-agent configuration, managed with symlinks.
 
-## Quick Start
+## Setup
+
+Install the tools that the shell and Git configuration call:
+
+```bash
+brew install eza fzf gh ghq git-delta jq mise neovim sheldon tig zoxide k1low/tap/git-wt
+```
+
+Then clone and link:
 
 ```bash
 ghq get shifumin/dotfiles
@@ -10,148 +18,101 @@ cd ~/ghq/github.com/shifumin/dotfiles
 ./setup.sh
 ```
 
-Or manually:
+`setup.sh` is safe to run again. It:
 
-```bash
-git clone https://github.com/shifumin/dotfiles.git
-cd dotfiles
-./setup.sh
-```
+- links each managed file into `~` and moves an existing file to `<name>.bak`
+- generates the agent instruction files and the Antigravity `skills.json`
+- installs and syncs agent skills
+
+Some tools need [one more step per Mac](#per-mac-steps).
 
 ## Contents
 
-### Shell
+This is an overview. `setup.sh` is the full list of what is linked and where.
 
-- `.zshrc`, `.zshrc.alias`, `.zshrc.custom` - Zsh configuration
-- `.zprofile` - Zsh environment
-- `.config/sheldon/` - Zsh plugin manager ([Sheldon](https://sheldon.cli.rs/))
-  - `sheldon lock` — Install/update plugins
-  - `sheldon lock --update` — Force update all plugins
-  - [fzf](https://github.com/junegunn/fzf) - Fuzzy finder
-  - [forgit](https://github.com/wfxr/forgit) - Git with fzf
-  - [fzf-zsh-plugin](https://github.com/unixorn/fzf-zsh-plugin) - fzf integrations
+### Shell, Git, and editors
 
-### Git
+| Path | Purpose |
+|---|---|
+| `.zshrc*`, `.zprofile` | Zsh |
+| `.config/sheldon/` | Zsh plugins ([Sheldon](https://sheldon.cli.rs/)); update with `sheldon lock --update` |
+| `.gitconfig`, `.config/git/ignore`, `.tigrc` | Git and tig |
+| `.config/git/hooks/` | Global Git hooks: run each repository's own hooks, and scan for secrets before a push |
+| `.config/nvim/` | Neovim |
+| `Cursor/` | Cursor |
+| `.obsidian.vimrc` | Obsidian Vim mode |
+| `.pryrc`, `.gemrc`, `.rspec` | Ruby |
+| `.default-gems`, `.default-npm-packages` | Packages that mise installs with each new Ruby or Node.js |
 
-- `.gitconfig` - Git configuration
-- `.config/git/ignore` - Global gitignore (Git default XDG path)
-- `.config/git/hooks/` - Global Git hooks (chains repo-local hooks and runs `audit-public-repo` pre-push check)
+### Terminal and macOS apps
 
-### Editor
+| Path | Purpose |
+|---|---|
+| `.config/ghostty/` | Ghostty |
+| `.config/rex/init.lua` | Rex |
+| `.config/herdr/config.toml` | Herdr, a terminal multiplexer for coding agents |
+| `Library/LaunchAgents/` | launchd jobs, such as the headless Herdr server |
+| `.config/karabiner/` | Karabiner-Elements key remapping |
+| `.config/tinycast/settings.json` | Tinycast launcher |
+| `.local/bin/cf-md` | `cf-md <URL>` prints a page as Markdown through Cloudflare Browser Run |
 
-- `.config/nvim/` - Neovim configuration
-- `.obsidian.vimrc` - Obsidian vim mode
-- `Cursor/` - Cursor editor settings (linked into `~/Library/Application Support/Cursor/User`)
+### Coding agents
 
-### Terminal
+Claude Code, Codex, and Antigravity share one set of rules, one persona, and one set of skills.
 
-- `.config/ghostty/` - Ghostty terminal configuration
-- `.config/rex/init.lua` - Rex configuration (empty: Rex defaults)
-- `.tigrc` - tig configuration
+| Path | Purpose | Linked to |
+|---|---|---|
+| `.agents/AGENTS.md` | Global rules | `~/.claude/CLAUDE.md`, `~/.gemini/config/AGENTS.md` |
+| `.claude/output-styles/emma.md` | Persona | `~/.claude/output-styles/` |
+| `.codex/AGENTS.md` | **Generated**: global rules and persona | `~/.codex/AGENTS.md` |
+| `.gemini/config/GEMINI.md` | **Generated**: persona | `~/.gemini/config/GEMINI.md` |
+| `.claude/skills/` | Custom and vendored skills | `~/.claude/skills/`, `~/.agents/skills/` |
+| `.claude/skills.txt` | Third-party skills to install | not linked |
+| `.agents/session-hosts/` | How to run agent sessions in each terminal tool ([README](.agents/session-hosts/README.md)) | `~/.agents/session-hosts` |
+| Other files in `.claude/` | Claude Code only | `~/.claude/` |
 
-### Ruby
+Never edit the generated files. Edit `.agents/AGENTS.md` or `emma.md`, run `.codex/build-agents.sh`, and commit the result.
 
-- `.pryrc` - Pry console configuration
-- `.gemrc` - RubyGems configuration
-- `.rspec` - RSpec defaults
-- `.default-gems` - Default gems for mise
+The root `AGENTS.md` is not global: it holds the rules for working in this repository.
 
-### Coding Agents (shared)
+## Making changes
 
-- `.agents/AGENTS.md` - Global rules shared by Claude Code, Codex, and Antigravity (single source of truth; symlinked to `~/.claude/CLAUDE.md` and `~/.gemini/config/AGENTS.md`)
-- `.agents/session-hosts/` - How to open, message, watch, and close agent sessions in each terminal tool (Rex, Herdr), shared by `delegate-work`, `hand-off-session`, and `resume-session` (symlinked to `~/.agents/session-hosts`; see its [README](.agents/session-hosts/README.md))
-- `AGENTS.md` - Project-level rules for the `dotfiles` repository
-- `.claude/output-styles/emma.md` - Persona single source of truth (used directly by Claude Code; embedded into Codex and Antigravity by `.codex/build-agents.sh`)
-- `.codex/AGENTS.md` - **Generated** from `.agents/AGENTS.md` and `emma.md` (symlinked to `~/.codex/AGENTS.md`); never edit it directly
-- `.gemini/config/GEMINI.md` - **Generated** from `emma.md` (symlinked to `~/.gemini/config/GEMINI.md`); never edit it directly
-- `.codex/build-agents.sh` - Regenerates `.codex/AGENTS.md` and `.gemini/config/GEMINI.md` (also run by `setup.sh`); `--check` exits 1 on drift
+- **Edit a managed file**: edit it in the repository. The symlink applies the change right away.
+- **Add a file**: put it at the same path relative to `~`, add it to `setup.sh`, and run `./setup.sh`.
+- **Update another Mac**: run `git pull`, then `./setup.sh` if links or skills changed.
+- **Before committing agent configs, hooks, skills, or scripts**: run `./scripts/check.sh`. GitHub Actions runs it too.
 
-After editing `.agents/AGENTS.md` or `.claude/output-styles/emma.md`, run `.codex/build-agents.sh` and include the regenerated files when committing.
+## Per-Mac steps
 
-### Claude Code
+### Herdr server
 
-- `.claude/rules/` - Context-specific rules (dotfiles, shell, skills)
-- `.claude/skills/` - Custom skills (linked to `~/.claude/skills/` and `~/.agents/skills/`; Antigravity loads `~/.agents/skills/` via `skills.json` generated by `setup.sh`)
-- `.claude/skills.txt` - Third-party skill manifest (auto-installed on setup)
-- `.claude/settings.json` - Permissions and hooks configuration
-- `.claude/hooks/` - Claude Code hooks (`mise-exec-guard.sh`, `git-guard.sh`, Herdr integration, memory reminder)
-- `.claude/output-styles/` - Output styles
-- `.claude/statusline.py` - Status line script
-
-`settings.json` is shared by every machine, and Claude Code has no user-wide local override. To turn off plugins on one machine only, put them in that machine's managed settings (not tracked here), e.g. `{"enabledPlugins": {"slack@claude-plugins-official": false}}` in `/Library/Application Support/ClaudeCode/managed-settings.json` (root-owned, created with `sudo`). Keep `"channelsEnabled": true` in that file so Discord channels keep working once a managed source exists.
-
-### Launcher
-
-- `.config/tinycast/settings.json` - Tinycast settings: preferences, app and clipboard shortcuts, window management (shortcuts, gap, cycling, layouts, rooms, custom sizes)
-
-Tinycast reads and writes this file only while Settings → Backup → Sync settings file is on. On a new Mac, run `./setup.sh` first, then turn that switch on and choose Import when Tinycast asks about the existing file (Replace overwrites the repo copy with that Mac's current settings).
-
-The file does not hold custom commands, quicklinks, or snippets. Move those with a backup: Settings → Backup → export the ticked items as a `.tinycast` file, then import it on the other Mac. Custom commands point to absolute script paths, so clone their repositories with `ghq get` first. Extensions and API keys never go into a backup; reinstall extensions and sign in again on each Mac.
-
-### Other
-
-- `.default-npm-packages` - Default npm packages
-- `scripts/check.sh` - Unified repository verification suite (generated-file drift, JSON/YAML/shell/Python validation, and unit tests; run in GitHub Actions)
-- `.local/bin/cf-md` - `cf-md <URL>` prints a page as Markdown via `cf browser-run quick-action markdown` (needs the `cf` npm package; credentials from `CLOUDFLARE_BR_*` env or `~/.config/cf-md/env`). To keep them in 1Password, write the env file once with `op inject`.
-
-## Directory Structure
-
-```
-.config/
-├── git/         # Global gitignore and Git hooks (→ ~/.config/git/{ignore,hooks})
-├── karabiner/   # Karabiner-Elements key remapping
-├── sheldon/     # Zsh plugin manager
-├── nvim/        # Neovim (dein.vim)
-├── ghostty/     # Ghostty terminal
-├── tinycast/    # Tinycast launcher settings
-└── herdr/       # Herdr (terminal multiplexer for coding agents)
-.agents/
-├── AGENTS.md       # Global shared agent rules (SSOT)
-└── session-hosts/  # Per-tool guides and scripts for agent sessions
-.claude/
-├── hooks/          # PreToolUse hooks
-├── output-styles/  # Output styles (emma.md is persona SSOT)
-├── rules/          # Context-specific rules
-├── skills/         # Custom skills
-├── skills.txt      # Third-party skill manifest
-├── settings.json   # Permissions and hooks configuration
-└── statusline.py   # Status line script
-.gemini/
-└── config/         # Antigravity config (GEMINI.md → ~/.gemini/config; skills.json is generated by setup.sh)
-Cursor/             # Cursor editor settings (→ ~/Library/Application Support/Cursor/User)
-Library/
-└── LaunchAgents/   # launchd jobs (→ ~/Library/LaunchAgents)
-```
-
-`Library/LaunchAgents/com.shifumin.herdr.plist` starts the headless Herdr server
-at login, so a session exists without anyone opening a terminal first. It is
-symlinked rather than generated, which is why it names no home path.
-
-`setup.sh` only writes the symlink. Load it with:
+`setup.sh` links the launchd job but does not load it:
 
 ```bash
 launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.shifumin.herdr.plist
 ```
 
-Do that only when no Herdr server is running. Bootstrapping while one already
-holds `~/.config/herdr/herdr.sock` fails and retries every 10 seconds, and
-stopping the running server kills every pane under it.
+Do this only when no Herdr server is running. If one already holds `~/.config/herdr/herdr.sock`, the new job keeps failing and retrying, and stopping the running server kills every pane under it.
 
-## Workflow
+### Tinycast
 
-Edit dotfiles directly — symlinks keep the repo and home directory in sync:
+Run `./setup.sh` first, then turn on Settings → Backup → Sync settings file. When Tinycast asks about the existing file, choose Import: Replace overwrites the repository copy with that Mac's settings.
 
-```bash
-vim ~/.zshrc          # edit via symlink (repo file is updated)
-cd ~/ghq/github.com/shifumin/dotfiles
-git add .zshrc
-git commit -m "update zshrc"
-git push
+The file does not hold custom commands, quicklinks, or snippets. To move those, export them as a `.tinycast` file from Settings → Backup and import it on the other Mac. Custom commands use absolute script paths, so clone their repositories with `ghq get` first. Extensions and API keys are never exported: reinstall and sign in again.
+
+### cf-md
+
+`cf-md` needs the `cf` npm package and Cloudflare credentials in `~/.config/cf-md/env`. The comments at the top of the script name the variables. To keep them in 1Password, write the file once with `op inject`.
+
+### Claude Code plugins
+
+`.claude/settings.json` applies to every Mac, and Claude Code has no user-wide local override. To turn off a plugin on one Mac, create `/Library/Application Support/ClaudeCode/managed-settings.json` with `sudo`:
+
+```json
+{
+  "channelsEnabled": true,
+  "enabledPlugins": { "slack@claude-plugins-official": false }
+}
 ```
 
-Add new dotfiles:
-
-1. Create the file in the repo at the correct relative path
-2. Add the path to `setup.sh`
-3. Run `./setup.sh`
-4. Commit
+`channelsEnabled` keeps Discord channels working once a managed settings file exists.
