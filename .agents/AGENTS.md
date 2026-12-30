@@ -16,7 +16,7 @@ The user is `shifumin` (しふみん).
 
 - **Japanese output**: Reply in Japanese, including progress notes and reports after long tool sequences. Avoid coined words; keep English technical terms when Japanese translations are unnatural.
 - **Unspecified targets**: When a PR/issue is referenced without a URL or number and the one discussed last differs from the current branch's, ask before starting.
-- **Document language**: Write `README.md`, `AGENTS.md`, `CLAUDE.md`, and `.claude/rules/*.md` in English.
+- **Instruction files**: In the user's own repositories, put project instructions in `AGENTS.md` and never create `CLAUDE.md` (Claude Code would then ignore `AGENTS.md`). Write `README.md`, `AGENTS.md`, and `.claude/rules/*.md` in English.
 - **Rules and skills**: Keep text short and plain. Add only what changes behavior; rewrite an existing line instead of appending.
 - **Public repositories**: Never include personal, work-related, or secret info (real name, employer, internal IDs/URLs, tokens); use placeholders.
 - **Posts as the user**: Slack messages and GitHub comments/replies omit trailing 「。」 and separate sentences with line breaks; use bullet lists in Slack, not tables (PR descriptions and Notion pages exempt).
