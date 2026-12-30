@@ -171,6 +171,11 @@
       "git fetch *"
     ]
   },
+  "modelSettings": {
+    "claude-opus-5-6": {
+      "effortLevel": "high"
+    }
+  },
   "tui": "fullscreen",
   "skipWorkflowUsageWarning": true,
   "preferredNotifChannel": "terminal_bell",
