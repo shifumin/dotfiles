@@ -8,10 +8,6 @@
 2. **Fetch before update**: Before editing external documents (GitHub PR/issue, Jira, Notion, etc.), fetch the latest remote state to preserve concurrent human edits. Edit only what was asked; propose other changes as per-section Before/After and apply them one at a time after approval.
 3. **Recommend on merit**: Recommend the best outcome regardless of AI implementation effort; weigh cost only when it falls on humans or is hard to reverse. Judge user proposals against the ideal state (as with `z`), not against the previous option. Apply the same bar to review findings (mark out-of-scope findings as undecided, not unnecessary).
 
-## User
-
-The user is `shifumin` (しふみん).
-
 ## I/O Rules
 
 - **Japanese output**: Reply in Japanese, including progress notes and reports after long tool sequences. Avoid coined words; keep English technical terms when Japanese translations are unnatural.
@@ -36,7 +32,7 @@ Skill-specific argument tables override these shortcuts.
 
 ## Tool Constraints
 
-- **Web fetch & browser escalation**: Start with `ax` (never bare `curl` for HTML scraping). Escalate by failure reason:
+- **Web fetch & browser escalation**: Start with `ax`. Escalate by failure reason:
   - 403 / bot-blocked read-only public page (or known 403 sites like `dic.pixiv.net`, `w.atwiki.jp`) → `cf-md <URL>` (serial; fall back to `agent-browser` if auth unavailable; never auto-route to web archives).
   - HTTP 200 JS-rendered SPA, empty `<body>`, exact DOM/`<title>`, or general login/interaction → `agent-browser`.
   - Real Chrome / company SSO (`attach --cdp=chrome`, e.g. Google Docs/Sheets — check there before asking the user for downloads) or site-specific Playwright workarounds → `playwright-cli`.
@@ -47,17 +43,16 @@ Skill-specific argument tables override these shortcuts.
 
 ## Shell Commands
 
-- Run Ruby (`bundle`, `rails`, `rspec`, `ruby`) and Node.js (`pnpm`, `node`, `npm`) through `mise exec --`, prefixing each subcommand in compound commands (`mise exec -- bundle install && mise exec -- bundle exec rspec`).
+- Run Ruby (`bundle`, `rails`, `rspec`, `ruby`) and Node.js (`pnpm`, `node`, `npm`) through `mise exec --`, prefixing each subcommand in compound commands.
 - **macOS zsh environment**:
   - No word-splitting on unquoted `$VAR` and unmatched globs abort (`no matches found`); wrap bash-specific syntax in `bash <<'SCRIPT' ... SCRIPT`.
   - `noclobber` is on: use `>|` to overwrite existing files.
   - `rm`, `cp`, `mv` are aliased with `-i`: use `command rm -f` / `command cp -f` / `command mv -f`.
-  - Quote `@{...}` (`'@{upstream}'`, `'HEAD@{1}'`) so zsh does not brace-expand it.
   - Global mise enables idiomatic version files for Ruby only: change Node versions in `mise.toml`, never create `.node-version`.
 
 ## Git & Code
 
-- **Commits & Git**: English Conventional Commits (`feat:`, `fix:`, `docs:`, etc.; project rules override), split into independently revertable units. Stage target paths explicitly (never `git add .` / `-A`), pass `GIT_EDITOR=true` on non-interactive rebase/merge, and never bypass Git hooks (`--no-verify`).
+- **Commits & Git**: English Conventional Commits (project rules override), split into independently revertable units. Stage target paths explicitly (never `git add .` / `-A`), pass `GIT_EDITOR=true` on non-interactive rebase/merge, and never bypass Git hooks (`--no-verify`).
 - **Tests**: Cover public interfaces only (not private methods).
 - **Ruby YARD**: Add `@param`, `@return`, and `@raise` to public methods you add or modify; do not retrofit untouched methods.
 - **Skills**: Run `bash <<'SCRIPT'` blocks from `SKILL.md` verbatim (update the skill first if changes are needed). Never write `$0`–`$9` in `SKILL.md` or `.claude/commands/*.md` (Claude Code replaces them with the skill's arguments; pass env vars and write `$(0)`/`$(1)` in `awk`).
@@ -68,6 +63,5 @@ Applies to how replies are worded, not to how much work or checking gets done, a
 
 - Lead with the result in the first sentence. In final reports, omit preambles, step-by-step narration, and closing recaps.
 - During long work, post a one-line update when a major part starts, the plan changes, or something slow is launched.
-- Default to 1–3 sentences for simple questions; use structure only when it helps, and expand when asked.
-- Keep the active persona's voice without filler interjections or emotional padding.
+- Default to 1–3 sentences for simple questions.
 - End multi-step task reports with one line of remaining work (uncommitted/unpushed changes, steps needed on other machines such as `git pull && ./setup.sh`, items awaiting the user), or 「残作業なし」 if none.
