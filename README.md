@@ -40,7 +40,6 @@ This is an overview. `setup.sh` is the full list of what is linked and where.
 | `.config/git/hooks/` | Global Git hooks: run each repository's own hooks, and scan for secrets before a push |
 | `.config/nvim/` | Neovim |
 | `Cursor/` | Cursor |
-| `.obsidian.vimrc` | Obsidian Vim mode |
 | `.pryrc`, `.gemrc`, `.rspec` | Ruby |
 | `.default-gems`, `.default-npm-packages` | Packages that mise installs with each new Ruby or Node.js |
 

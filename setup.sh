@@ -32,7 +32,6 @@ file_links=(
   ".gemrc"
   ".gitconfig"
   ".local/bin/cf-md"
-  ".obsidian.vimrc"
   ".pryrc"
   ".rspec"
   ".tigrc"
