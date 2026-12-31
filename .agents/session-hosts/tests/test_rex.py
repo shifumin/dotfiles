@@ -53,8 +53,11 @@ class OpenTest(RexTestCase):
         call = next(c for c in self.calls() if c[0] in ("split", "run", "new"))
         return call[call.index("--") + 1 :]
 
-    def test_brief_starts_each_agent_with_the_file_path(self):
-        prompt = f"次のファイルの依頼を読んで、すべて実行してください: {self.brief}（最後に日本語で報告してください）"
+    def test_brief_starts_each_agent_with_the_contents_and_file_path(self):
+        prompt = (
+            f"次の依頼をすべて実行してください（最後に日本語で報告してください）。依頼文のファイル: {self.brief}"
+            "\n\n# 引き継ぎ\n本文"
+        )
         self.assertEqual(self.agent_command("brief", self.brief), ["codex", "--approve-for-me", prompt])
         self.assertEqual(
             self.agent_command("brief", self.brief, "--kind", "claude", "--model", "haiku", "--", "--add-dir", "/x"),

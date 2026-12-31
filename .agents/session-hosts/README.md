@@ -17,7 +17,7 @@ Use these section names, because the skills refer to them:
 
 | Section | Must explain |
 |---|---|
-| 開く (open) | Start a session for each purpose: `brief` (do what a file says), `handoff` (start from a file's contents), `resume` (reopen a past session). Which identifier to keep and report, where it can open, and how to tell "not created" from "created but failed" |
+| 開く (open) | Start a session for each purpose: `brief` (do what a file says; its contents must be visible to the user in the new session), `handoff` (start from a file's contents), `resume` (reopen a past session). Which identifier to keep and report, where it can open, and how to tell "not created" from "created but failed" |
 | 送る (send) | Send text to a session that is waiting for input, and confirm it was accepted |
 | 状態と画面 (inspect) | Read the state and the latest output, and find a session whose identifier was lost |
 | 見張る (watch) | How the caller learns that a turn ended: a command to run in the background, or the host's own notification |

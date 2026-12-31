@@ -17,7 +17,7 @@ open_usage() {
        open.sh handoff <file> [options] [-- <agent-arg>...]
        open.sh resume <claude|codex|agy> <session-id> [options] [-- <agent-arg>...]
 
-  brief    ask a new agent to read <file> and do what it says (default kind: codex)
+  brief    ask a new agent to do what <file> says, with its contents in the prompt (default kind: codex)
   handoff  pass the contents of <file> as the first prompt (default kind: same as the caller)
   resume   reopen a past session
 
@@ -133,7 +133,10 @@ prepare_open() {
     prompt_text=$(<"$source_file")
     label=$(sanitize_name "${name:-handoff-$(date +%m%d-%H%M%S)}")
   else
-    prompt_text="次のファイルの依頼を読んで、すべて実行してください: ${source_file}（最後に日本語で報告してください）"
+    # Pass the contents, not only the path, so that the user can read the brief in the new session.
+    prompt_text="次の依頼をすべて実行してください（最後に日本語で報告してください）。依頼文のファイル: ${source_file}
+
+$(<"$source_file")"
     stem=$(basename -- "$source_file")
     label=$(sanitize_name "${name:-${stem%.*}}")
   fi

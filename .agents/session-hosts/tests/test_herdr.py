@@ -42,6 +42,7 @@ class OpenTest(HerdrTestCase):
         self.assertEqual(self.calls("agent", "start")[0][-2:], ["--", "--approve-for-me"])
         prompt = self.calls("agent", "prompt")[0]
         self.assertIn(str(self.brief), prompt[3])
+        self.assertIn("# 引き継ぎ\n本文", prompt[3])
         self.assertIn("blocked", prompt)
         self.assertIn("--no-focus", self.calls("pane", "split")[0])
 
