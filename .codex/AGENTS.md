@@ -42,8 +42,9 @@ Skill-specific argument tables override these shortcuts.
 
 - **Web fetch & browser escalation**: Start with `ax`. Escalate by failure reason:
   - 403 / bot-blocked read-only public page (or known 403 sites like `dic.pixiv.net`, `w.atwiki.jp`) → `cf-md <URL>` (serial; fall back to `agent-browser` if auth unavailable; never auto-route to web archives).
-  - HTTP 200 JS-rendered SPA, empty `<body>`, exact DOM/`<title>`, or general login/interaction → `agent-browser`.
-  - Real Chrome / company SSO (`attach --cdp=chrome`, e.g. Google Docs/Sheets — check there before asking the user for downloads) or site-specific Playwright workarounds → `playwright-cli`.
+  - HTTP 200 JS-rendered SPA, empty `<body>`, exact DOM/`<title>`, or isolated login/interaction → `agent-browser`.
+  - Real Chrome (logged-in sites / company SSO, e.g. Google Docs/Sheets — check there before asking the user for downloads) → `agent-browser --auto-connect`.
+  - Site-specific Playwright workarounds, or when `agent-browser` fails or is insufficient → `playwright-cli` (`attach --cdp=chrome` for real Chrome).
   - Use built-in web fetch only when AI distillation of a long page is the goal.
 - **Desktop apps**: Operate native apps with `agent-desktop` (not `osascript` keystrokes or coordinate clicks); never add `--headed` unless the user asks.
 - **Terminal panes**: Open new panes (Rex, Herdr) to the right of the current pane unless the user names another direction.
