@@ -14,7 +14,10 @@ import unittest
 
 REPO_ROOT = Path(__file__).resolve().parents[4]
 SCRIPT_PATH = Path(__file__).resolve().parents[1] / "scripts" / "scan.py"
+HISTORY_ONLY_PATH = Path(__file__).resolve().parents[1] / "scripts" / "history_only.py"
 HOOKS_DIR = REPO_ROOT / ".config" / "git" / "hooks"
+# Fixture pushes must not trigger the pre-push hook installed in the user's global Git config.
+NO_GLOBAL_CONFIG = {"GIT_CONFIG_GLOBAL": os.devnull}
 
 SPEC = importlib.util.spec_from_file_location("audit_scan", SCRIPT_PATH)
 assert SPEC and SPEC.loader
@@ -394,6 +397,248 @@ class TestScanPrePushAndHooks(unittest.TestCase):
             res = run_scan(work_dir, "--mode", "unpushed", "--remote-url", str(remote_dir), "--format", "json", home=home_dir)
             self.assertEqual(res.returncode, 0, res.stderr)
             self.assertTrue(any(f["scope"] == "history" and f["category"] == "GitHub token" for f in json.loads(res.stdout)["findings"]))
+
+    def test_false_positive_filters_preserve_real_detections(self) -> None:
+        al = scan.Allowlist([], [], [])
+        handles = {"octocat"}
+
+        # RFC 2606 / 6761 reserved domains, suffixed no-reply, public Git SSH user, and placeholder paths.
+        safe_lines = [
+            'from_addr = "Shop <order@shop.example>"',
+            'promo_addr = "Sale <news@shop.example>"',
+            'sub_example = "person@mail.example.org"',
+            'test_tld = "qa@service.test"',
+            'npm_user = "GitHub Actions <npm-oidc-no-reply@github.com>"',
+            'ssh_remote = "git@github.com:octocat/hello-world.git"',
+            'dummy_path = "cat /Users/x/.agents/skills/push/SKILL.md"',
+            'macos_shared = "/Users/Shared/config.plist"',
+            'reserved_auth = "https://user:secretpass123@api.example.com/v1"',
+        ]
+        for idx, line in enumerate(safe_lines, start=1):
+            with self.subTest(line=line):
+                self.assertEqual(
+                    scan.scan_text_line(line, f"tests/test_sample.py:{idx}", "tests/test_sample.py", "worktree", al, handles),
+                    [],
+                )
+
+        # Short real email local parts and 3-char credential-URL usernames must NOT be skipped as placeholders.
+        short_email = "ken" + "@" + "gmail.com"
+        rep_email = "anna" + "@" + "corp-mail.jp"
+        bot_like_real = "talbot" + "@" + "corp-mail.jp"
+        self.assertEqual(
+            [f.category for f in scan.scan_text_line(short_email, "tests/t.py:1", "tests/t.py", "worktree", al, handles)],
+            ["Email address"],
+        )
+        self.assertEqual(
+            [f.category for f in scan.scan_text_line(rep_email, "tests/t.py:2", "tests/t.py", "worktree", al, handles)],
+            ["Email address"],
+        )
+        self.assertEqual(
+            [f.category for f in scan.scan_text_line(bot_like_real, "tests/t.py:3", "tests/t.py", "worktree", al, handles)],
+            ["Email address"],
+        )
+
+        # Real usernames (including 1-letter initials other than 'x') inside tests/ must still be detected.
+        real_path = "/Users/" + "taro.yamada" + "/project"
+        initial_path = "/Users/" + "k" + "/project"
+        self.assertEqual(
+            [(f.severity, f.category) for f in scan.scan_text_line(real_path, "tests/t.py:4", "tests/t.py", "worktree", al, handles)],
+            [("High", "Local path (non-public username)")],
+        )
+        self.assertEqual(
+            [(f.severity, f.category) for f in scan.scan_text_line(initial_path, "tests/t.py:5", "tests/t.py", "worktree", al, handles)],
+            [("High", "Local path (non-public username)")],
+        )
+
+        # 3-char username in credential URL must produce Critical 'Credential in URL' (and no duplicate Email finding).
+        cred_url = "https://api:" + "Pr0dDbPassw0rd99@" + "db.prod-service.io/app"
+        cred_hits = scan.scan_text_line(cred_url, "cfg.yml:9", "cfg.yml", "pre-push", al, handles)
+        self.assertEqual([(f.severity, f.category) for f in cred_hits], [("Critical", "Credential in URL")])
+
+    def test_published_vs_local_only_refs_separation_and_history_line_numbers(self) -> None:
+        pub_email = "pub.person" + "@" + "corp-mail.jp"
+        t3_email = "t3.person" + "@" + "corp-mail.jp"
+        branch_email = "wip.person" + "@" + "corp-mail.jp"
+        tag_email = "tag.person" + "@" + "corp-mail.jp"
+        meta_email = "author.real" + "@" + "corp-mail.jp"
+
+        with tempfile.TemporaryDirectory() as td:
+            base = Path(td)
+            remote_dir, work_dir, home_dir = base / "remote.git", base / "work", base / "home"
+            home_dir.mkdir(parents=True)
+
+            git(base, "init", "--bare", str(remote_dir))
+            git(base, "init", "-b", "main", str(work_dir))
+            git(work_dir, "remote", "add", "origin", str(remote_dir))
+
+            author_env = {
+                "GIT_AUTHOR_EMAIL": meta_email,
+                "GIT_COMMITTER_EMAIL": meta_email,
+            }
+
+            # 1. Published commit on origin/main (with deleted .env and an email on line 2).
+            (work_dir / "notes.md").write_text(f"title\ncontact: {pub_email}\n", encoding="utf-8")
+            (work_dir / ".env").write_text("A=1\n", encoding="utf-8")
+            git(work_dir, "add", "notes.md", ".env")
+            git(work_dir, "commit", "-m", "feat: initial published", env=author_env)
+            git(work_dir, "rm", ".env")
+            (work_dir / "notes.md").write_text("title\ncleaned\n", encoding="utf-8")
+            git(work_dir, "add", "notes.md")
+            git(work_dir, "commit", "-m", "fix: scrub published working tree", env=author_env)
+            git(work_dir, "push", "-u", "origin", "main", env=NO_GLOBAL_CONFIG)
+
+            # 2. Tag-only commit not on any branch or remote-tracking ref.
+            git(work_dir, "checkout", "--detach", "HEAD")
+            (work_dir / "tag.txt").write_text(f"{tag_email}\n", encoding="utf-8")
+            git(work_dir, "add", "tag.txt")
+            git(work_dir, "commit", "-m", "chore: old release snapshot")
+            git(work_dir, "tag", "v0.1.0-old")
+
+            # 3. Local-only checkpoint ref under refs/t3/... (also touches .env — must NOT hide published .env!).
+            git(work_dir, "checkout", "--detach", "origin/main")
+            (work_dir / "t3.txt").write_text(f"{t3_email}\n", encoding="utf-8")
+            (work_dir / ".env").write_text("B=2\n", encoding="utf-8")
+            git(work_dir, "add", "t3.txt", ".env")
+            git(work_dir, "commit", "-m", "checkpoint: local orchestration", env=author_env)
+            t3_sha = git(work_dir, "rev-parse", "HEAD").stdout.strip()
+            git(work_dir, "update-ref", "refs/t3/orchestration/ ordinal-0".replace(" ", ""), t3_sha)
+
+            # 4. Unpushed local branch ahead of origin/main.
+            git(work_dir, "checkout", "-b", "feat/local-wip", "origin/main")
+            (work_dir / "wip.txt").write_text(f"{branch_email}\n", encoding="utf-8")
+            git(work_dir, "add", "wip.txt")
+            git(work_dir, "commit", "-m", "wip: local branch")
+            git(work_dir, "checkout", "main")
+
+            res_json = run_scan(
+                work_dir, "--mode", "full", "--remote-url", str(remote_dir), "--format", "json", home=home_dir
+            )
+            self.assertEqual(res_json.returncode, 0, res_json.stderr)
+            payload = json.loads(res_json.stdout)
+
+            self.assertEqual(
+                payload["history_stats"]["commits_by_reachability"],
+                {
+                    "published": 2,
+                    "tag-only": 1,
+                    "local-branch": 1,
+                    "local-only (refs/t3)": 1,
+                },
+            )
+
+            findings = payload["findings"]
+            # Exact line number L2 recorded in historical diff location.
+            pub_hit = next(f for f in findings if f["category"] == "Email address" and "notes.md" in f["location"])
+            self.assertEqual(pub_hit["reachability"], "published")
+            self.assertIn("(L2, ", pub_hit["location"])
+
+            t3_hit = next(f for f in findings if f["category"] == "Email address" and "t3.txt" in f["location"])
+            self.assertEqual(t3_hit["reachability"], "local-only (refs/t3)")
+
+            wip_hit = next(f for f in findings if f["category"] == "Email address" and "wip.txt" in f["location"])
+            self.assertEqual(wip_hit["reachability"], "local-branch")
+
+            tag_hit = next(f for f in findings if f["category"] == "Email address" and "tag.txt" in f["location"])
+            self.assertEqual(tag_hit["reachability"], "tag-only")
+
+            # Newer refs/t3 commit touching .env must NOT shadow the published .env history finding.
+            env_reaches = {
+                f["reachability"]
+                for f in findings
+                if f["scope"] == "history" and f["category"] == "Sensitive file" and f["location"] == ".env"
+            }
+            self.assertIn("published", env_reaches)
+            self.assertIn("local-only (refs/t3)", env_reaches)
+
+            # Metadata author email is split by reachability rather than lumping published + refs/t3 together.
+            meta_author_reaches = {
+                f["reachability"]: f["location"]
+                for f in findings
+                if f["scope"] == "metadata" and f["category"] == "Git author email"
+            }
+            self.assertTrue(meta_author_reaches["published"].startswith("2 commits"))
+            self.assertTrue(meta_author_reaches["local-only (refs/t3)"].startswith("1 commits"))
+
+            # Markdown output renders exposure breakdown and per-finding reachability labels.
+            res_md = run_scan(work_dir, "--mode", "full", "--remote-url", str(remote_dir), home=home_dir)
+            self.assertEqual(res_md.returncode, 0, res_md.stderr)
+            self.assertIn("Findings by exposure", res_md.stdout)
+            self.assertIn("[history | published]", res_md.stdout)
+            self.assertIn("[history | local-only (refs/t3)]", res_md.stdout)
+
+    def test_history_only_extracts_dotfiles_and_skips_current_lines_and_t3_by_default(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            base = Path(td)
+            remote_dir, work_dir = base / "remote.git", base / "work"
+            git(base, "init", "--bare", str(remote_dir))
+            git(base, "init", "-b", "main", str(work_dir))
+            git(work_dir, "remote", "add", "origin", str(remote_dir))
+
+            dot_skill = work_dir / ".claude" / "skills" / "demo"
+            dot_skill.mkdir(parents=True)
+            (dot_skill / "SKILL.md").write_text(
+                "still-present-dotfile-line\nremoved-doc-id: DOC-9988\n",
+                encoding="utf-8",
+            )
+            (work_dir / ".claude" / "private_notes.md").write_text("old-place-name-line\n", encoding="utf-8")
+            git(work_dir, "add", ".claude/skills/demo/SKILL.md", ".claude/private_notes.md")
+            git(work_dir, "commit", "-m", "feat: initial\n\nRefs internal PR #4321")
+
+            (dot_skill / "SKILL.md").write_text("still-present-dotfile-line\nclean-replacement\n", encoding="utf-8")
+            git(work_dir, "rm", ".claude/private_notes.md")
+            git(work_dir, "add", ".claude/skills/demo/SKILL.md")
+            git(work_dir, "commit", "-m", "fix: remove internal example")
+            git(work_dir, "push", "-u", "origin", "main", env=NO_GLOBAL_CONFIG)
+
+            # Add a local-only refs/t3 commit that should be skipped by default (--refs standard).
+            git(work_dir, "checkout", "--detach", "origin/main")
+            (dot_skill / "SKILL.md").write_text("still-present-dotfile-line\nt3-only-secret-line\n", encoding="utf-8")
+            git(work_dir, "add", ".claude/skills/demo/SKILL.md")
+            git(work_dir, "commit", "-m", "checkpoint")
+            t3_sha = git(work_dir, "rev-parse", "HEAD").stdout.strip()
+            git(work_dir, "update-ref", "refs/t3/checkpoints/0", t3_sha)
+            git(work_dir, "checkout", "main")
+
+            res = subprocess.run(
+                [sys.executable, "-B", "-I", str(HISTORY_ONLY_PATH), "--repo", str(work_dir), "--section", "all"],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(res.returncode, 0, res.stderr)
+            out = res.stdout
+            self.assertIn("Skipped non-branch local refs**: `1` commit(s)", out)
+            self.assertIn("[published] `.claude/private_notes.md`", out)
+            self.assertIn("Refs internal PR #4321", out)
+            self.assertIn("L2: removed-doc-id: DOC-9988", out)
+            self.assertIn("L1: old-place-name-line", out)
+            self.assertNotIn("still-present-dotfile-line", out)
+            self.assertNotIn("clean-replacement", out)
+            self.assertNotIn("t3-only-secret-line", out)
+
+            # With --refs all, local-only refs/t3 lines are included and labeled.
+            res_all = subprocess.run(
+                [
+                    sys.executable,
+                    "-B",
+                    "-I",
+                    str(HISTORY_ONLY_PATH),
+                    "--repo",
+                    str(work_dir),
+                    "--refs",
+                    "all",
+                    "--section",
+                    "lines",
+                    "--path",
+                    "*.md",
+                ],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(res_all.returncode, 0, res_all.stderr)
+            self.assertIn("[local-only (refs/t3)]", res_all.stdout)
+            self.assertIn("L2: t3-only-secret-line", res_all.stdout)
 
 
 if __name__ == "__main__":

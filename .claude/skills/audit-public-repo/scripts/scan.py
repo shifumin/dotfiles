@@ -96,15 +96,21 @@ GENERIC_SECRET_ASSIGN_RE = re.compile(
 EMAIL_RE = re.compile(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b")
 SAFE_EMAIL_DOMAINS = {
     "users.noreply.github.com",
-    "example.com",
-    "example.org",
-    "example.net",
-    "localhost",
-    "invalid",
-    "test",
     "anthropic.com",
 }
+RESERVED_EXAMPLE_TLDS = (".example", ".test", ".invalid", ".localhost")
+RESERVED_EXAMPLE_DOMAINS = ("example.com", "example.org", "example.net")
+PUBLIC_GIT_SSH_HOSTS = {
+    "github.com",
+    "gitlab.com",
+    "bitbucket.org",
+    "ssh.dev.azure.com",
+    "codeberg.org",
+    "sr.ht",
+    "git.sr.ht",
+}
 SAFE_EMAIL_LOCAL_PREFIXES = ("noreply", "no-reply", "donotreply", "do-not-reply", "bot", "dependabot", "renovate")
+NOREPLY_LOCAL_TOKENS = ("noreply", "no-reply", "donotreply", "do-not-reply")
 
 PRIVATE_IP_RE = re.compile(
     r"\b(?:10\.\d{1,3}\.\d{1,3}\.\d{1,3}|192\.168\.\d{1,3}\.\d{1,3}|172\.(?:1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3})\b"
@@ -140,7 +146,8 @@ GENERIC_USERNAMES = {
     "me",
     "name",
     "test",
-    "Shared",
+    "shared",
+    "x",
 }
 
 PLACEHOLDER_WORDS = (
@@ -177,23 +184,35 @@ class Finding:
     masked_value: str
     detail: str
     commit: str = ""
+    reachability: str = ""
 
 
 class Allowlist:
-    def __init__(self, literals: list[str], regexes: list[re.Pattern[str]], path_globs: list[str]) -> None:
+    def __init__(
+        self,
+        literals: list[str],
+        regexes: list[re.Pattern[str]],
+        path_globs: list[str],
+        status: str = "not configured",
+    ) -> None:
         self.literals = [s.lower() for s in literals]
         self.regexes = regexes
         self.path_globs = path_globs
+        self.status = status
 
     @classmethod
     def load(cls, path: Path, repo_id: str = "") -> "Allowlist":
         literals: list[str] = []
         regexes: list[re.Pattern[str]] = []
         path_globs: list[str] = []
-        if not path.is_file():
-            return cls(literals, regexes, path_globs)
+        try:
+            raw_text = path.read_text(encoding="utf-8", errors="replace")
+        except (FileNotFoundError, IsADirectoryError):
+            return cls(literals, regexes, path_globs, status="not configured")
+        except OSError as exc:
+            return cls(literals, regexes, path_globs, status=f"unreadable ({type(exc).__name__})")
         repo_low = repo_id.strip().lower()
-        for raw in path.read_text(encoding="utf-8", errors="replace").splitlines():
+        for raw in raw_text.splitlines():
             line = raw.strip()
             if not line or line.startswith("#"):
                 continue
@@ -212,7 +231,7 @@ class Allowlist:
                 path_globs.append(line[5:].strip())
             else:
                 literals.append(line)
-        return cls(literals, regexes, path_globs)
+        return cls(literals, regexes, path_globs, status="loaded")
 
     def matches_path(self, rel_path: str) -> bool:
         return any(fnmatch.fnmatch(rel_path, g) for g in self.path_globs)
@@ -270,13 +289,26 @@ def shannon_entropy(s: str) -> float:
     return -sum((c / length) * math.log2(c / length) for c in counts.values())
 
 
+def is_reserved_domain(host: str) -> bool:
+    low = host.lower().strip(".")
+    if not low:
+        return False
+    if low in ("localhost", "example", "test", "invalid") or low in RESERVED_EXAMPLE_DOMAINS:
+        return True
+    if low.endswith(RESERVED_EXAMPLE_TLDS):
+        return True
+    if any(low.endswith("." + d) for d in RESERVED_EXAMPLE_DOMAINS):
+        return True
+    return False
+
+
 def is_placeholder(value: str) -> bool:
     low = value.lower()
     if any(w in low for w in PLACEHOLDER_WORDS):
         return True
     if value.startswith(("$", "${", "<", "{{", "%")):
         return True
-    if len(set(low)) <= 3:
+    if (len(low) >= 2 and len(set(low)) == 1) or (len(low) >= 8 and len(set(low)) <= 3):
         return True
     return False
 
@@ -284,9 +316,18 @@ def is_placeholder(value: str) -> bool:
 def is_safe_email(email: str) -> bool:
     low = email.lower()
     local, _, domain = low.partition("@")
-    if domain in SAFE_EMAIL_DOMAINS or domain.endswith(".noreply.github.com"):
+    if is_reserved_domain(domain) or domain in SAFE_EMAIL_DOMAINS or domain.endswith(".noreply.github.com"):
         return True
-    if any(local == p or local.startswith(p + "+") or local.startswith(p + "-") or local.endswith("[bot]") for p in SAFE_EMAIL_LOCAL_PREFIXES):
+    if local == "git" and domain in PUBLIC_GIT_SSH_HOSTS:
+        return True
+    if any(
+        local == p
+        or local.startswith((p + "+", p + "-", p + ".", p + "_"))
+        or local.endswith("[bot]")
+        for p in SAFE_EMAIL_LOCAL_PREFIXES
+    ):
+        return True
+    if any(local.endswith(sep + tok) for tok in NOREPLY_LOCAL_TOKENS for sep in ("-", "_", ".", "+")):
         return True
     if is_placeholder(local):
         return True
@@ -349,14 +390,11 @@ def resolve_repo_slug(repo: Path, remote_name: str = "origin", remote_url: str =
 def get_visibility(repo: Path, remote_name: str = "origin", remote_url: str = "") -> tuple[str, str]:
     target_url = resolve_remote_url(repo, remote_name=remote_name, remote_url=remote_url)
     slug = extract_github_slug(target_url)
-    # Non-GitHub explicit URL (e.g. local bare remote or self-hosted git): skip gh network call.
-    if target_url and not slug:
+    # Non-GitHub or unconfigured remote URL: skip gh network call.
+    if not slug:
         return "UNKNOWN", ""
 
-    gh_cmd = ["gh", "repo", "view"]
-    if slug:
-        gh_cmd.append(slug)
-    gh_cmd.extend(["--json", "visibility,nameWithOwner"])
+    gh_cmd = ["gh", "repo", "view", slug, "--json", "visibility,nameWithOwner"]
     try:
         res = subprocess.run(
             gh_cmd,
@@ -377,7 +415,7 @@ def get_visibility(repo: Path, remote_name: str = "origin", remote_url: str = ""
     return "UNKNOWN", slug
 
 
-def check_filename(rel_path: str, scope: str, commit: str = "") -> list[Finding]:
+def check_filename(rel_path: str, scope: str, commit: str = "", reachability: str = "") -> list[Finding]:
     findings: list[Finding] = []
     base = os.path.basename(rel_path)
     low = base.lower()
@@ -385,21 +423,21 @@ def check_filename(rel_path: str, scope: str, commit: str = "") -> list[Finding]
 
     if low == ".env" or (low.startswith(".env.") and not low.endswith(SAFE_ENV_SUFFIXES)):
         findings.append(
-            Finding("Critical", "Sensitive file", scope, rel_path, base, "Environment file may contain secrets", commit)
+            Finding("Critical", "Sensitive file", scope, rel_path, base, "Environment file may contain secrets", commit, reachability)
         )
     elif low in SENSITIVE_FILENAMES or ext in SENSITIVE_EXTENSIONS or (
         low.startswith("service-account") and low.endswith(".json")
     ):
         findings.append(
-            Finding("Critical", "Sensitive file", scope, rel_path, base, "Key/credential filename detected", commit)
+            Finding("Critical", "Sensitive file", scope, rel_path, base, "Key/credential filename detected", commit, reachability)
         )
     elif base in JUNK_FILENAMES:
         findings.append(
-            Finding("Low", "OS junk file", scope, rel_path, base, "OS metadata file committed/untracked", commit)
+            Finding("Low", "OS junk file", scope, rel_path, base, "OS metadata file committed/untracked", commit, reachability)
         )
     elif scope == "history" and ext in SUSPICIOUS_HISTORY_EXTENSIONS:
         findings.append(
-            Finding("Medium", "Suspicious history file", scope, rel_path, base, "Backup/DB file existed in history", commit)
+            Finding("Medium", "Suspicious history file", scope, rel_path, base, "Backup/DB file existed in history", commit, reachability)
         )
     return findings
 
@@ -412,6 +450,7 @@ def scan_text_line(
     allowlist: Allowlist,
     public_handles: set[str],
     commit: str = "",
+    reachability: str = "",
 ) -> list[Finding]:
     findings: list[Finding] = []
     if allowlist.matches_path(rel_path):
@@ -420,7 +459,7 @@ def scan_text_line(
     # 1. Private key header
     m = PRIVATE_KEY_RE.search(line)
     if m and not allowlist.matches_value(m.group(0), line):
-        findings.append(Finding("Critical", "Private key", scope, location, mask_value(m.group(0)), "Private key header", commit))
+        findings.append(Finding("Critical", "Private key", scope, location, mask_value(m.group(0)), "Private key header", commit, reachability))
 
     # 2. Known token patterns
     for label, rx in TOKEN_PATTERNS:
@@ -428,18 +467,29 @@ def scan_text_line(
             val = m.group(0)
             if is_placeholder(val) or allowlist.matches_value(val, line):
                 continue
-            findings.append(Finding("Critical", label, scope, location, mask_value(val), f"Matched {label} pattern", commit))
+            findings.append(Finding("Critical", label, scope, location, mask_value(val), f"Matched {label} pattern", commit, reachability))
 
     # 3. URL with embedded credentials
+    auth_url_spans: list[tuple[int, int]] = []
     for m in AUTH_URL_RE.finditer(line):
+        auth_url_spans.append(m.span())
         user, pwd, host = m.group(1), m.group(2), m.group(3)
-        if is_placeholder(user) or is_placeholder(pwd) or host in ("example.com", "localhost", "127.0.0.1"):
+        if is_placeholder(user) or is_placeholder(pwd) or is_reserved_domain(host) or host == "127.0.0.1":
             continue
         full = m.group(0)
         if allowlist.matches_value(full, line):
             continue
         findings.append(
-            Finding("Critical", "Credential in URL", scope, location, f"https://{mask_value(user)}:{mask_value(pwd)}@{host}", "Embedded password in URL", commit)
+            Finding(
+                "Critical",
+                "Credential in URL",
+                scope,
+                location,
+                f"https://{mask_value(user)}:{mask_value(pwd)}@{host}",
+                "Embedded password in URL",
+                commit,
+                reachability,
+            )
         )
 
     # 4. Generic secret assignment (skip lockfiles/minified)
@@ -451,39 +501,41 @@ def scan_text_line(
             ent = shannon_entropy(val)
             if ent >= 3.6:
                 findings.append(
-                    Finding("Critical", "High-entropy secret assignment", scope, location, mask_value(val), f"entropy={ent:.2f}", commit)
+                    Finding("Critical", "High-entropy secret assignment", scope, location, mask_value(val), f"entropy={ent:.2f}", commit, reachability)
                 )
             elif ent >= 2.8:
                 findings.append(
-                    Finding("Medium", "Potential secret assignment", scope, location, mask_value(val), f"entropy={ent:.2f}", commit)
+                    Finding("Medium", "Potential secret assignment", scope, location, mask_value(val), f"entropy={ent:.2f}", commit, reachability)
                 )
 
-    # 5. Emails
+    # 5. Emails (ignore the password@host tail of already-matched credential URLs)
     for m in EMAIL_RE.finditer(line):
+        if any(s <= m.start() < e for s, e in auth_url_spans):
+            continue
         email = m.group(0)
         if is_safe_email(email) or allowlist.matches_value(email, line):
             continue
-        findings.append(Finding("High", "Email address", scope, location, mask_value(email), "Non-noreply email address", commit))
+        findings.append(Finding("High", "Email address", scope, location, mask_value(email), "Non-noreply email address", commit, reachability))
 
     # 6. Japanese mobile phone number
     for m in JP_PHONE_RE.finditer(line):
         val = m.group(0)
         if allowlist.matches_value(val, line):
             continue
-        findings.append(Finding("High", "Phone number", scope, location, mask_value(val), "Japanese mobile number pattern", commit))
+        findings.append(Finding("High", "Phone number", scope, location, mask_value(val), "Japanese mobile number pattern", commit, reachability))
 
     # 7. Internal URLs & Private IPs
     for m in INTERNAL_URL_RE.finditer(line):
         val = m.group(0)
         if allowlist.matches_value(val, line):
             continue
-        findings.append(Finding("Medium", "Internal URL", scope, location, mask_value(val), "Internal/workspace URL pattern", commit))
+        findings.append(Finding("Medium", "Internal URL", scope, location, mask_value(val), "Internal/workspace URL pattern", commit, reachability))
 
     for m in PRIVATE_IP_RE.finditer(line):
         ip = m.group(0)
         if ip in ("192.168.0.1", "192.168.1.1", "10.0.0.1") or allowlist.matches_value(ip, line):
             continue
-        findings.append(Finding("Medium", "Private IP", scope, location, ip, "Private network IPv4 address", commit))
+        findings.append(Finding("Medium", "Private IP", scope, location, ip, "Private network IPv4 address", commit, reachability))
 
     # 8. Local absolute paths (/Users/<name>, /home/<name>, C:\Users\<name>)
     for m in LOCAL_PATH_RE.finditer(line):
@@ -494,11 +546,11 @@ def scan_text_line(
             continue
         if uname.lower() in public_handles:
             findings.append(
-                Finding("Low", "Local path (public handle)", scope, location, f"/Users/{uname}/...", "Matches repo owner handle", commit)
+                Finding("Low", "Local path (public handle)", scope, location, f"/Users/{uname}/...", "Matches repo owner handle", commit, reachability)
             )
         else:
             findings.append(
-                Finding("High", "Local path (non-public username)", scope, location, f"/Users/{mask_value(uname)}/...", "Username differs from repo owner handle", commit)
+                Finding("High", "Local path (non-public username)", scope, location, f"/Users/{mask_value(uname)}/...", "Username differs from repo owner handle", commit, reachability)
             )
 
     return findings
@@ -551,10 +603,99 @@ def scan_worktree(
     return findings, inventory, skipped_binary
 
 
+@dataclass
+class CommitReachability:
+    has_remotes: bool
+    published: set[str]
+    local_branches: set[str]
+    tags_only: set[str]
+    standard_no_remotes: set[str]
+    other_by_prefix: dict[str, set[str]]
+
+    def classify(self, full_sha: str) -> str:
+        if not full_sha:
+            return ""
+        if self.has_remotes:
+            if full_sha in self.published:
+                return "published"
+            if full_sha in self.local_branches:
+                return "local-branch"
+            if full_sha in self.tags_only:
+                return "tag-only"
+        elif full_sha in self.standard_no_remotes:
+            return "local (no remote refs)"
+        matched = [pref for pref, shas in self.other_by_prefix.items() if full_sha in shas]
+        if matched:
+            return f"local-only ({', '.join(matched)})"
+        return "local-only"
+
+
+def build_commit_reachability(repo: Path) -> CommitReachability:
+    refs_out = [r for r in run_git(repo, ["for-each-ref", "--format=%(refname)"]).stdout.splitlines() if r]
+    has_remotes = any(r.startswith("refs/remotes/") for r in refs_out)
+    other_specs: dict[str, list[str]] = defaultdict(list)
+    for r in refs_out:
+        if r.startswith(("refs/heads/", "refs/tags/", "refs/remotes/")):
+            continue
+        parts = r.split("/")
+        if len(parts) <= 2:
+            pref, spec = r, r
+        else:
+            pref = f"{parts[0]}/{parts[1]}"
+            spec = f"--glob={pref}/*"
+        if spec not in other_specs[pref]:
+            other_specs[pref].append(spec)
+
+    other_by_prefix: dict[str, set[str]] = {}
+    if has_remotes:
+        published = set(run_git(repo, ["rev-list", "--remotes"]).stdout.splitlines())
+        local_branches = set(run_git(repo, ["rev-list", "--branches", "--not", "--remotes"]).stdout.splitlines())
+        tags_only = set(run_git(repo, ["rev-list", "--tags", "--not", "--branches", "--remotes"]).stdout.splitlines())
+        standard_no_remotes: set[str] = set()
+        for pref, specs in sorted(other_specs.items()):
+            other_by_prefix[pref] = set(
+                run_git(repo, ["rev-list", *specs, "--not", "--branches", "--tags", "--remotes"]).stdout.splitlines()
+            )
+    else:
+        published = set()
+        local_branches = set()
+        tags_only = set()
+        standard_no_remotes = set(run_git(repo, ["rev-list", "--branches", "--tags"]).stdout.splitlines())
+        for pref, specs in sorted(other_specs.items()):
+            other_by_prefix[pref] = set(
+                run_git(repo, ["rev-list", *specs, "--not", "--branches", "--tags"]).stdout.splitlines()
+            )
+
+    return CommitReachability(
+        has_remotes=has_remotes,
+        published=published,
+        local_branches=local_branches,
+        tags_only=tags_only,
+        standard_no_remotes=standard_no_remotes,
+        other_by_prefix=other_by_prefix,
+    )
+
+
+def exposure_rank(reachability: str) -> int:
+    if not reachability:
+        return 0  # worktree / staged / pre-push
+    if reachability == "published":
+        return 1
+    if reachability in ("tag-only", "local (no remote refs)"):
+        return 2
+    if reachability == "local-branch":
+        return 3
+    return 4  # local-only (...)
+
+
+def is_unpushed_or_local_only(reachability: str) -> bool:
+    return reachability == "local-branch" or reachability.startswith("local-only")
+
+
 def resolve_history_rev_args(repo: Path, mode: str, rev_range: str | None) -> tuple[list[str], str, list[str]]:
     warnings: list[str] = []
     if mode == "full":
-        return ["--all"], "all branches/tags (--all)", warnings
+        return ["--all"], "all refs (--all)", warnings
     if mode == "diff":
         return [], "none (worktree diff only)", warnings
     if mode == "range":
@@ -582,16 +723,23 @@ def scan_history(
     public_handles: set[str],
 ) -> tuple[list[Finding], dict[str, object]]:
     findings: list[Finding] = []
-    stats: dict[str, object] = {"commits_scanned": 0, "unique_emails": []}
+    stats: dict[str, object] = {
+        "commits_scanned": 0,
+        "commits_by_reachability": {},
+        "unique_emails": [],
+    }
     if not rev_args:
         return findings, stats
+
+    reach_map = build_commit_reachability(repo)
+    reach_counts: Counter[str] = Counter()
 
     # 1. Commit metadata (author/committer emails) + commit messages
     sep = "\x1f"
     rec = "\x1e"
     fmt = f"%H{sep}%ad{sep}%an{sep}%ae{sep}%cn{sep}%ce{sep}%B{rec}"
     meta_res = run_git(repo, ["log", *rev_args, "--date=short", f"--format={fmt}"])
-    seen_meta_emails: dict[str, list[str]] = defaultdict(list)
+    seen_meta_emails: dict[tuple[str, str, str], list[str]] = defaultdict(list)
     commit_count = 0
     for entry in meta_res.stdout.split(rec):
         entry = entry.strip("\n")
@@ -603,9 +751,11 @@ def scan_history(
         commit_count += 1
         sha, date_s, an, ae, cn, ce, body = parts
         short = sha[:8]
+        reach = reach_map.classify(sha)
+        reach_counts[reach] += 1
         for role, email in (("author", ae.strip()), ("committer", ce.strip())):
             if email and not is_safe_email(email) and not allowlist.matches_value(email):
-                seen_meta_emails[f"{role}:{email}"].append(short)
+                seen_meta_emails[(role, email, reach)].append(short)
 
         for line_no, mline in enumerate(body.splitlines(), start=1):
             if not mline.strip():
@@ -619,12 +769,18 @@ def scan_history(
                     allowlist,
                     public_handles,
                     commit=short,
+                    reachability=reach,
                 )
             )
     stats["commits_scanned"] = commit_count
-    stats["unique_emails"] = sorted({k.split(":", 1)[1] for k in seen_meta_emails})
-    for key, shas in sorted(seen_meta_emails.items()):
-        role, email = key.split(":", 1)
+    stats["commits_by_reachability"] = dict(
+        sorted(reach_counts.items(), key=lambda kv: (exposure_rank(kv[0]), kv[0]))
+    )
+    stats["unique_emails"] = sorted({email for _, email, _ in seen_meta_emails})
+    for (role, email, reach), shas in sorted(
+        seen_meta_emails.items(),
+        key=lambda item: (exposure_rank(item[0][2]), item[0][0], item[0][1], item[0][2]),
+    ):
         sample = ", ".join(shas[:3]) + (f" (+{len(shas) - 3} more)" if len(shas) > 3 else "")
         findings.append(
             Finding(
@@ -635,16 +791,20 @@ def scan_history(
                 mask_value(email),
                 "Non-noreply email in Git commit metadata",
                 shas[0],
+                reach,
             )
         )
 
     # 2. Historical file paths (including deleted files and merge commits)
     paths_res = run_git(repo, ["log", *rev_args, "-m", "--name-status", "--format=__COMMIT__ %H"])
     current_sha = ""
+    current_reach = ""
     seen_hist_files: set[tuple[str, str]] = set()
     for line in paths_res.stdout.splitlines():
         if line.startswith("__COMMIT__ "):
-            current_sha = line.split()[1][:8]
+            full_sha = line.split()[1]
+            current_sha = full_sha[:8]
+            current_reach = reach_map.classify(full_sha)
             continue
         if "\t" not in line:
             continue
@@ -656,10 +816,14 @@ def scan_history(
             if key in seen_hist_files:
                 continue
             seen_hist_files.add(key)
-            for f in check_filename(p, "history", commit=current_sha):
-                # Avoid duplicating same sensitive path across every commit; keep first (newest) occurrence.
+            for f in check_filename(p, "history", commit=current_sha, reachability=current_reach):
+                # Keep newest occurrence per (category, path, reachability) so local-only refs never hide published leaks.
                 if not any(
-                    ex.scope == "history" and ex.category == f.category and ex.location == f.location for ex in findings
+                    ex.scope == "history"
+                    and ex.category == f.category
+                    and ex.location == f.location
+                    and ex.reachability == f.reachability
+                    for ex in findings
                 ):
                     findings.append(f)
 
@@ -685,17 +849,22 @@ def scan_history(
     proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace")
     assert proc.stdout is not None
     cur_sha = ""
+    cur_reach = ""
     cur_date = ""
     cur_file = ""
+    cur_line = 0
     plus_cols = 1
     in_hunk = False
     for line in proc.stdout:
         line = line.rstrip("\r\n")
         if line.startswith("__AUDIT_COMMIT__ "):
             parts = line.split()
-            cur_sha = parts[1][:8] if len(parts) > 1 else ""
+            full_sha = parts[1] if len(parts) > 1 else ""
+            cur_sha = full_sha[:8]
+            cur_reach = reach_map.classify(full_sha)
             cur_date = parts[2] if len(parts) > 2 else ""
             cur_file = ""
+            cur_line = 0
             plus_cols = 1
             in_hunk = False
             continue
@@ -704,16 +873,19 @@ def scan_history(
             continue
         if not in_hunk and line.startswith("+++ b/"):
             cur_file = line[6:].rstrip("\t")
+            cur_line = 0
             plus_cols = 1
             continue
         if not in_hunk and line.startswith("+++ "):
             cur_file = ""
+            cur_line = 0
             plus_cols = 1
             continue
         if line.startswith("@@"):
             cm = COMBINED_HUNK_RE.match(line)
             if cm:
                 plus_cols = max(1, len(cm.group(1)) - 1)
+                cur_line = int(cm.group(2))
                 in_hunk = True
             continue
         if not in_hunk:
@@ -722,11 +894,19 @@ def scan_history(
         if not prefix or "+" not in prefix or any(ch not in ("+", " ") for ch in prefix):
             continue
         content = line[plus_cols:]
+        line_no = cur_line
+        if cur_line:
+            cur_line += 1
         if not content.strip():
             continue
-        loc = f"commit:{cur_sha} {cur_file} ({cur_date})" if cur_file else f"commit:{cur_sha} ({cur_date})"
+        if cur_file and line_no:
+            loc = f"commit:{cur_sha} {cur_file} (L{line_no}, {cur_date})"
+        elif cur_file:
+            loc = f"commit:{cur_sha} {cur_file} ({cur_date})"
+        else:
+            loc = f"commit:{cur_sha} ({cur_date})"
         findings.extend(
-            scan_text_line(content, loc, cur_file, "history", allowlist, public_handles, commit=cur_sha)
+            scan_text_line(content, loc, cur_file, "history", allowlist, public_handles, commit=cur_sha, reachability=cur_reach)
         )
     proc.wait()
 
@@ -1036,18 +1216,48 @@ def scan_pre_push(
     return findings
 
 
+HIST_LOC_LINE_RE = re.compile(r" \(L\d+, ")
+
+
 def deduplicate_and_summarize(findings: list[Finding]) -> tuple[list[Finding], dict[str, int]]:
-    seen: set[tuple[str, str, str, str, str]] = set()
+    seen: set[tuple[str, str, str, str, str, str]] = set()
     unique: list[Finding] = []
     for f in findings:
-        key = (f.severity, f.category, f.scope, f.location, f.masked_value)
+        loc_key = HIST_LOC_LINE_RE.sub(" (", f.location) if f.scope == "history" else f.location
+        key = (f.severity, f.category, f.scope, f.reachability, loc_key, f.masked_value)
         if key in seen:
             continue
         seen.add(key)
         unique.append(f)
-    unique.sort(key=lambda x: (SEVERITY_ORDER.get(x.severity, 9), x.scope, x.location, x.category))
+    unique.sort(
+        key=lambda x: (
+            SEVERITY_ORDER.get(x.severity, 9),
+            exposure_rank(x.reachability),
+            x.scope,
+            x.location,
+            x.category,
+        )
+    )
     counts = Counter(f.severity for f in unique)
     return unique, dict(counts)
+
+
+def summarize_by_exposure(findings: list[Finding]) -> dict[str, dict[str, int]]:
+    primary: Counter[str] = Counter()
+    local_only: Counter[str] = Counter()
+    for f in findings:
+        if is_unpushed_or_local_only(f.reachability):
+            local_only[f.severity] += 1
+        else:
+            primary[f.severity] += 1
+    return {
+        "worktree_or_published": dict(primary),
+        "unpushed_or_local_only": dict(local_only),
+    }
+
+
+def format_scope_label(f: Finding) -> str:
+    return f"{f.scope} | {f.reachability}" if f.reachability else f.scope
 
 
 def render_markdown(
@@ -1057,6 +1267,7 @@ def render_markdown(
     mode: str,
     history_desc: str,
     allowlist_path: Path,
+    allowlist_status: str,
     warnings: list[str],
     findings: list[Finding],
     counts: dict[str, int],
@@ -1070,12 +1281,34 @@ def render_markdown(
     out.append("")
     out.append(f"- **Repository**: `{name_with_owner or repo.name}` (`{repo}`)")
     out.append(f"- **Visibility**: `{visibility}`")
-    out.append(f"- **Mode**: `{mode}` (history: `{history_desc}`, commits scanned: `{history_stats.get('commits_scanned', 0)}`)")
-    out.append(f"- **Allowlist**: `{allowlist_path}` ({'loaded' if allowlist_path.is_file() else 'not configured'})")
+
+    reach_breakdown = history_stats.get("commits_by_reachability") or {}
+    if isinstance(reach_breakdown, dict) and reach_breakdown:
+        parts = [f"`{k}`: {v}" for k, v in reach_breakdown.items()]
+        reach_str = " — " + ", ".join(parts)
+    else:
+        reach_str = ""
+    out.append(
+        f"- **Mode**: `{mode}` (history: `{history_desc}`, commits scanned: `{history_stats.get('commits_scanned', 0)}`{reach_str})"
+    )
+    out.append(f"- **Allowlist**: `{allowlist_path}` ({allowlist_status})")
     out.append(
         f"- **Findings**: Critical={counts.get('Critical', 0)}, High={counts.get('High', 0)}, "
         f"Medium={counts.get('Medium', 0)}, Low={counts.get('Low', 0)}"
     )
+    by_exp = summarize_by_exposure(findings)
+    if by_exp["unpushed_or_local_only"] or any(
+        isinstance(reach_breakdown, dict) and is_unpushed_or_local_only(k) for k in reach_breakdown
+    ):
+        p_cnt = by_exp["worktree_or_published"]
+        l_cnt = by_exp["unpushed_or_local_only"]
+        out.append(
+            f"- **Findings by exposure**: "
+            f"worktree + published: Critical={p_cnt.get('Critical', 0)}, High={p_cnt.get('High', 0)}, "
+            f"Medium={p_cnt.get('Medium', 0)}, Low={p_cnt.get('Low', 0)} | "
+            f"unpushed / local-only refs: Critical={l_cnt.get('Critical', 0)}, High={l_cnt.get('High', 0)}, "
+            f"Medium={l_cnt.get('Medium', 0)}, Low={l_cnt.get('Low', 0)}"
+        )
 
     if warnings:
         out.append("")
@@ -1094,11 +1327,11 @@ def render_markdown(
                 continue
             out.append("")
             out.append(f"## {sev} ({len(bucket)})")
-            # Group noisy Low findings (e.g., public handle paths) by category + scope
+            # Group noisy Low findings (e.g., public handle paths) by category + scope + reachability
             if sev == "Low":
                 grouped: dict[tuple[str, str], list[Finding]] = defaultdict(list)
                 for f in bucket:
-                    grouped[(f.category, f.scope)].append(f)
+                    grouped[(f.category, format_scope_label(f))].append(f)
                 for (cat, sc), items in grouped.items():
                     out.append(f"- **{cat}** [{sc}] — {len(items)} occurrence(s)")
                     for it in items[:max_per_bucket]:
@@ -1106,9 +1339,8 @@ def render_markdown(
                     if len(items) > max_per_bucket:
                         out.append(f"  - ... and {len(items) - max_per_bucket} more")
             else:
-                # Deduplicate identical category+masked_value across many history commits if noisy
                 for f in bucket[:max_per_bucket * 3]:
-                    out.append(f"- **[{f.scope}] {f.category}** | `{f.location}` | `{f.masked_value}` | {f.detail}")
+                    out.append(f"- **[{format_scope_label(f)}] {f.category}** | `{f.location}` | `{f.masked_value}` | {f.detail}")
                 if len(bucket) > max_per_bucket * 3:
                     out.append(f"- ... and {len(bucket) - max_per_bucket * 3} more {sev} findings (use `--format json` for full list)")
 
@@ -1215,12 +1447,17 @@ def main(argv: list[str] | None = None) -> int:
     allowlist = Allowlist.load(allowlist_path, repo_id=name_with_owner)
 
     rev_args, history_desc, warnings = resolve_history_rev_args(repo, args.mode, args.rev_range)
+    if allowlist.status.startswith("unreadable"):
+        warnings.append(
+            f"Allowlist {allowlist_path} is {allowlist.status}; rerun outside the sandbox if allowlist rules apply."
+        )
 
     worktree_files = list_worktree_files(repo, args.mode)
     wt_findings, inventory, skipped_binary = scan_worktree(repo, worktree_files, allowlist, public_handles)
     hist_findings, hist_stats = scan_history(repo, rev_args, allowlist, public_handles)
 
     findings, counts = deduplicate_and_summarize(wt_findings + hist_findings)
+    counts_by_exposure = summarize_by_exposure(findings)
 
     if args.format == "json":
         payload = {
@@ -1229,8 +1466,10 @@ def main(argv: list[str] | None = None) -> int:
             "visibility": visibility,
             "mode": args.mode,
             "history_scope": history_desc,
+            "allowlist_status": allowlist.status,
             "warnings": warnings,
             "counts": counts,
+            "counts_by_exposure": counts_by_exposure,
             "history_stats": hist_stats,
             "findings": [asdict(f) for f in findings],
             "inventory": inventory,
@@ -1246,6 +1485,7 @@ def main(argv: list[str] | None = None) -> int:
                 mode=args.mode,
                 history_desc=history_desc,
                 allowlist_path=allowlist_path,
+                allowlist_status=allowlist.status,
                 warnings=warnings,
                 findings=findings,
                 counts=counts,
