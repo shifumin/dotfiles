@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Public-interface tests for .claude/hooks/{mise-exec-guard.sh,git-guard.sh}."""
+"""Public-interface tests for .claude/hooks/git-guard.sh."""
 
 from __future__ import annotations
 
@@ -9,7 +9,6 @@ import unittest
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-MISE_HOOK = REPO_ROOT / ".claude" / "hooks" / "mise-exec-guard.sh"
 GIT_HOOK = REPO_ROOT / ".claude" / "hooks" / "git-guard.sh"
 
 
@@ -34,32 +33,6 @@ def run_hook(hook: Path, command: str) -> tuple[str, str]:
     parsed = json.loads(out)
     info = parsed.get("hookSpecificOutput", {})
     return info.get("permissionDecision", "allow"), info.get("permissionDecisionReason", "")
-
-
-class TestMiseExecGuard(unittest.TestCase):
-    def test_blocks_bare_mise_runtimes_across_compound_segments(self) -> None:
-        for cmd in (
-            "ruby -v",
-            "RAILS_ENV=test bundle exec rspec",
-            "cd app && pnpm test",
-            "git status; node script.js",
-        ):
-            with self.subTest(cmd=cmd):
-                decision, reason = run_hook(MISE_HOOK, cmd)
-                self.assertEqual(decision, "deny", cmd)
-                self.assertIn("mise exec --", reason)
-
-    def test_allows_mise_exec_and_quoted_runtime_names(self) -> None:
-        for cmd in (
-            "mise exec -- ruby -v",
-            "mise exec -- bundle install && mise exec -- bundle exec rspec",
-            "mise x -- node -e 'console.log(1)'",
-            "grep -E 'ruby|node|pnpm' README.md",
-            'git commit -m "ruby and node notes"',
-        ):
-            with self.subTest(cmd=cmd):
-                decision, _ = run_hook(MISE_HOOK, cmd)
-                self.assertEqual(decision, "allow", cmd)
 
 
 class TestGitGuard(unittest.TestCase):

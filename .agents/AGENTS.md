@@ -38,12 +38,8 @@ Skill-specific argument tables override these shortcuts.
 
 ## Shell Commands
 
-- Run Ruby (`bundle`, `rails`, `rspec`, `ruby`) and Node.js (`pnpm`, `node`, `npm`) through `mise exec --`, prefixing each subcommand in compound commands.
-- **macOS zsh environment**:
-  - No word-splitting on unquoted `$VAR` and unmatched globs abort (`no matches found`); wrap bash-specific syntax in `bash <<'SCRIPT' ... SCRIPT`.
-  - `noclobber` is on: use `>|` to overwrite existing files.
-  - `rm`, `cp`, `mv` are aliased with `-i`: use `command rm -f` / `command cp -f` / `command mv -f`.
-  - Global mise enables idiomatic version files for Ruby only: change Node versions in `mise.toml`, never create `.node-version`.
+- **mise**: Manages Ruby and Node.js versions; its shims are on `PATH`, so run commands directly. Set Node versions in `mise.toml` (global mise ignores `.node-version`).
+- **zsh**: Unquoted `$VAR` is not word-split, and unmatched globs abort the command. Wrap bash-specific syntax in `bash <<'SCRIPT' ... SCRIPT`.
 
 ## Instructions & Skills
 

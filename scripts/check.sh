@@ -61,11 +61,7 @@ PY
 }
 
 check_skill_frontmatter() {
-  if command -v mise >/dev/null 2>&1 && mise which ruby >/dev/null 2>&1; then
-    mise exec -- ./scripts/validate-skill-frontmatter.sh
-  else
-    ./scripts/validate-skill-frontmatter.sh
-  fi
+  ./scripts/validate-skill-frontmatter.sh
 }
 
 check_skill_slash_args() {
