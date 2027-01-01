@@ -80,7 +80,6 @@ alias c.='cursor .'
 
 # Claude
 alias cc='claude --permission-mode auto'
-alias ccd='claude --permission-mode auto --channels plugin:discord@claude-plugins-official'
 
 # other
 alias cdu='cd-gitroot'

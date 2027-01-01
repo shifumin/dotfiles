@@ -123,7 +123,6 @@
   "enabledPlugins": {
     "atlassian@claude-plugins-official": true,
     "context7@claude-plugins-official": true,
-    "discord@claude-plugins-official": true,
     "figma@claude-plugins-official": true,
     "ruby-lsp@claude-plugins-official": true,
     "sentry@claude-plugins-official": true,
