@@ -56,7 +56,7 @@ Skill-specific argument tables override these shortcuts.
 ## Git & Code
 
 - **Commits & Git**: English Conventional Commits (project rules override), split into independently revertable units. Stage target paths explicitly (never `git add .` / `-A`), pass `GIT_EDITOR=true` on non-interactive rebase/merge, and never bypass Git hooks (`--no-verify`).
-- **Ruby YARD**: Add `@param`, `@return`, and `@raise` to public methods you add or modify; do not retrofit untouched methods.
+- **Ruby YARD**: Add `@param`, `@return`, and `@raise` to public methods you add or modify.
 
 ## Progress & Reports
 
