@@ -56,20 +56,8 @@
     "sonnet"
   ],
   "skillOverrides": {
-    "auto-mode-setup": "off",
-    "claude-approvals": "user-invocable-only",
-    "code-review": "user-invocable-only",
-    "eval-builder": "user-invocable-only",
-    "fewer-permission-prompts": "user-invocable-only",
-    "init": "user-invocable-only",
-    "keybindings-help": "user-invocable-only",
-    "plugin-authoring": "user-invocable-only",
-    "security-review": "user-invocable-only",
-    "ship-local": "user-invocable-only",
-    "simplify": "user-invocable-only",
-    "steward": "user-invocable-only"
+    "auto-mode-setup": "off"
   },
-  "syncClaudeAiSkills": false,
   "skillListingBudgetFraction": 0.02,
   "hooks": {
     "PreToolUse": [
@@ -139,8 +127,7 @@
     "ruby-lsp@claude-plugins-official": true,
     "sentry@claude-plugins-official": true,
     "slack@claude-plugins-official": true,
-    "cc-plugin-you-should-know@builtin": true,
-    "cowork-plugin-management@synced": false
+    "cc-plugin-you-should-know@builtin": true
   },
   "outputStyle": "emma",
   "language": "japanese",
