@@ -2,11 +2,12 @@
 # SessionStart (startup): remind to run the audit-memory skill when this
 # project's auto memory needs it. Prints nothing otherwise.
 #
-# Fires when either:
-#   - MEMORY.md is 15KB or larger (60% of the 25KB load limit), or
+# Fires when any of:
+#   - MEMORY.md is 15KB or larger (60% of the 25KB load limit),
 #   - 30+ days have passed since the last inventory AND 15+ topic files were
 #     added or updated since then. The last inventory is the mtime of
-#     memory/.inventory-state.md, which audit-memory writes in Phase 6.
+#     memory/.inventory-state.md, which audit-memory writes in Phase 6, or
+#   - that file does not exist AND there are 15+ topic files.
 # Requiring both conditions in the second rule keeps projects with little
 # memory quiet.
 set -u
