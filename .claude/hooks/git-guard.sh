@@ -3,8 +3,8 @@
 #
 # Blocks:
 #   1. Bypassing Git hooks (`--no-verify`, or `-n` on `git commit`)
-#   2. Blanket staging (`git add .`, `git add ./`, `git add -A`, `git add --all`)
-#   3. Force / branch-deletion pushes (`git push --force*`, `-f`, `--delete`, `-d`, `+<ref>`, `:<ref>`),
+#   2. Blanket staging (`git add .`, `git add :/`, `git add -A` / `--all` without explicit paths)
+#   3. Force / branch-deletion pushes (`git push --force*`, `-f`, `--delete`, `-d`, `--prune`, `+<ref>`, `:<ref>`),
 #      including `git -C <dir> push ...` or `mise exec -- git push ...`
 #   4. Merging PRs or deleting repos via `gh` (`gh pr merge`, `gh repo delete`, `gh api .../pulls/<n>/merge`)
 #
@@ -30,14 +30,19 @@ deny() {
   exit 0
 }
 
-# Preserve literal "." / "./" and REST `/pulls/<id>/merge` endpoints when quoted,
-# then replace all other quoted strings with `Q` so flags inside commit messages
-# or grep patterns never false-positive, and split compound commands / subshells.
+# Drop the body of a quoted heredoc that only feeds `cat` or a `while ... done` loop:
+# it is text, not commands. Bodies stay checked when that line also has a pipe after
+# the heredoc, a shell, or `eval`. Then preserve quoted blanket pathspecs, `+` / `:`
+# refspecs, and REST `/pulls/<id>/merge` endpoints, replace all other quoted strings
+# with `Q` so flags inside commit messages or grep patterns never false-positive, and
+# split compound commands / subshells.
 segments=$(printf '%s' "$cmd" \
   | perl -0pe '
+      s{^(?![^\n]*(?:\beval\b|(?<![.\w-])(?:ba|z)?sh\b))
+        ((?:[^\n]*[\s;&|(])?(?:cat|done)\b[^\n|;&()`]*<<-?\s*([\x27"])(\w+)\2[^\n|]*\n)
+        .*?^\t*\3$}{$1}gmsx;
       s/\\\n/ /g;
-      s/\x27(\.\/?)\x27/$1/g;
-      s/"(\.\/?)"/$1/g;
+      s/([\x27"])(\.\.?\/?|\*|[+:][^\x27"\s]*)\1/$2/g;
       s{[\x27"]([^\x27"\s]*/pulls/[^/\x27"\s]+/merge)[\x27"]}{$1}g;
       s/\x27[^\x27]*\x27/Q/g;
       s/"(?:[^"\\]|\\.)*"/Q/gs;
@@ -89,7 +94,7 @@ check_git() {
               ;;
           esac
           case "$arg" in
-            -m|--message|-F|--file|-c|--reedit-message|-C|--reuse-message|--author|--date|--cleanup|-u|--untracked-files|--trailer|--fixup|--squash|--pathspec-from-file)
+            -m|--message|-F|--file|-c|--reedit-message|-C|--reuse-message|--author|--date|--cleanup|--trailer|--fixup|--squash|--pathspec-from-file)
               skip_next=1
               ;;
           esac
@@ -102,6 +107,8 @@ check_git() {
     add)
       local after_dd=0
       local skip_next=0
+      local add_all=0
+      local has_path=0
       local arg
       for arg in "$@"; do
         if [ "$skip_next" -eq 1 ]; then
@@ -119,23 +126,33 @@ check_git() {
               continue
               ;;
             -A|--all|--no-ignore-removal)
-              deny "Stage target paths explicitly instead of \`git add -A\` / \`git add --all\`. See ~/.claude/CLAUDE.md §Git & Code."
+              add_all=1
+              continue
               ;;
             --*)
               continue
               ;;
             -*A*)
-              deny "Stage target paths explicitly instead of \`git add -A\`. See ~/.claude/CLAUDE.md §Git & Code."
+              add_all=1
+              continue
               ;;
             -*)
               continue
               ;;
           esac
         fi
-        if [ "$arg" = "." ] || [ "$arg" = "./" ]; then
-          deny "Stage target paths explicitly instead of \`git add .\`. See ~/.claude/CLAUDE.md §Git & Code."
-        fi
+        case "$arg" in
+          .|./|..|../|:|:/|"*")
+            deny "Stage target paths explicitly instead of \`git add $arg\`. See ~/.claude/CLAUDE.md §Git & Code."
+            ;;
+          # Magic pathspecs such as `:!file` can still match the whole tree.
+          :*) ;;
+          *) has_path=1 ;;
+        esac
       done
+      if [ "$add_all" -eq 1 ] && [ "$has_path" -eq 0 ]; then
+        deny "Stage target paths explicitly: \`git add -A\` / \`git add --all\` is allowed only with paths. See ~/.claude/CLAUDE.md §Git & Code."
+      fi
       ;;
 
     push)
@@ -157,7 +174,7 @@ check_git() {
               skip_next=1
               continue
               ;;
-            --force|--force-*|--delete|--mirror)
+            --force|--force-*|--delete|--mirror|--prune)
               deny "Force or destructive \`git push\` (\`$arg\`) is blocked; present the exact push command for the user to run if approved."
               ;;
             --*)
@@ -268,7 +285,7 @@ while IFS= read -r seg; do
           *) break ;;
         esac
         ;;
-      command|builtin|noglob|time|nice|nohup)
+      command|builtin|noglob|time|nice|nohup|if|then|elif|else|while|until|do|'!'|'{')
         shift
         ;;
       env)

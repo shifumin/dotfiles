@@ -44,6 +44,8 @@ class TestGitGuard(unittest.TestCase):
             'git commit -nm "wip"',
             "git push --no-verify origin feat",
             "git merge --no-verify feat",
+            'git commit -u --no-verify -m "wip"',
+            '{ git commit --no-verify -m "wip"; }',
             'mise exec -- git -C /tmp/repo commit --no-verify -m "wip"',
         ):
             with self.subTest(cmd=cmd):
@@ -73,7 +75,14 @@ class TestGitGuard(unittest.TestCase):
             "git add -A",
             "git add -uA",
             "git add --all",
+            "git add -A --",
+            "git add -A -- .",
+            'git add -A -- ":/"',
+            'git add -A -- ":!README.md"',
+            "git add :/",
+            "git add '*'",
             "(cd sub && git add .)",
+            "if [ -d .git ]; then git add .; fi",
         ):
             with self.subTest(cmd=cmd):
                 decision, reason = run_hook(GIT_HOOK, cmd)
@@ -85,6 +94,8 @@ class TestGitGuard(unittest.TestCase):
             "git add .claude/settings.json ./scripts/check.sh",
             'git add -N -- "$f"',
             "git add -p README.md",
+            'git add -A -- "notes/old title.md" "notes/new title.md"',
+            "git add --all docs/guide.md",
         ):
             with self.subTest(cmd=cmd):
                 decision, _ = run_hook(GIT_HOOK, cmd)
@@ -99,6 +110,10 @@ class TestGitGuard(unittest.TestCase):
             "git push origin +main",
             "git push origin +HEAD:main",
             "git push origin :old-branch",
+            'git push origin "+main"',
+            "git push origin ':old-branch'",
+            "git push --prune origin",
+            "for r in a b; do git push -f $r feat; done",
             "git push origin --delete old-branch",
             "git push origin -d old-branch",
         ):
@@ -136,6 +151,29 @@ class TestGitGuard(unittest.TestCase):
             with self.subTest(cmd=allowed):
                 decision, _ = run_hook(GIT_HOOK, allowed)
                 self.assertEqual(decision, "allow", allowed)
+
+    def test_ignores_heredoc_text_but_checks_shell_heredocs_and_later_commands(self) -> None:
+        for cmd in (
+            "cat > \"$d/brief.md\" <<'EOF'\nDon't use `git add .` or git add -A.\ngit push --force\nEOF",
+            "cat > /tmp/run.sh <<'EOF'\ngit add .\nEOF",
+            "while IFS='|' read -r n re; do echo $n\ngit log -G\"$re\"; done <<'EOF'\nx|git add .\n(git add .)\nEOF",
+            "bash <<'SCRIPT'\ncat > /tmp/note.md <<'EOF'\ngit add .\nEOF\ngit status\nSCRIPT",
+            'git commit -m "$(cat <<\'EOF\'\nfix: say "no" to\ngit add .\nEOF\n)"',
+        ):
+            with self.subTest(cmd=cmd):
+                self.assertEqual(run_hook(GIT_HOOK, cmd)[0], "allow", cmd)
+
+        for cmd in (
+            "bash <<'SCRIPT'\ngit add .\nSCRIPT",
+            "cat > /tmp/note.md <<'EOF'\ntext\nEOF\ngit add .",
+            "cat > /tmp/note.md <<'EOF' && git push -f origin feat\ntext\nEOF",
+            "cat <<'EOF' | bash\ngit add .\nEOF",
+            "eval $(cat <<'EOF'\ngit add .\nEOF\n)",
+            "cat > /tmp/out.txt <<EOF\n$(git push --force origin feat)\nEOF",
+            "$RUNNER <<'EOF'\ngit add .\nEOF",
+        ):
+            with self.subTest(cmd=cmd):
+                self.assertEqual(run_hook(GIT_HOOK, cmd)[0], "deny", cmd)
 
 
 if __name__ == "__main__":
