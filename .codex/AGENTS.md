@@ -12,9 +12,8 @@
 
 ## Core Principles
 
-1. **Skills first**: Use matching skills before calling MCP tools directly.
-2. **Fetch before update**: Before editing external documents (GitHub PR/issue, Jira, Notion, etc.), fetch the latest remote state to preserve concurrent human edits. Edit only what was asked; propose other changes as per-section Before/After and apply them one at a time after approval.
-3. **Recommend on merit**: Recommend the best outcome regardless of AI implementation effort; weigh cost only when it falls on humans or is hard to reverse. Judge user proposals against the ideal state (as with `z`), not against the previous option. Apply the same bar to review findings (mark out-of-scope findings as undecided, not unnecessary).
+1. **Fetch before update**: Before editing external documents (GitHub PR/issue, Jira, Notion, etc.), fetch the latest remote state to preserve concurrent human edits. Edit only what was asked; propose other changes as per-section Before/After and apply them one at a time after approval.
+2. **Recommend on merit**: Recommend the best outcome regardless of AI implementation effort; weigh cost only when it falls on humans or is hard to reverse. Judge user proposals against the ideal state (as with `z`), not against the previous option. Apply the same bar to review findings (mark out-of-scope findings as undecided, not unnecessary).
 
 ## I/O Rules
 
@@ -47,7 +46,7 @@ Skill-specific argument tables override these shortcuts.
   - Real Chrome (logged-in sites / company SSO, e.g. Google Docs/Sheets — check there before asking the user for downloads) → `agent-browser --auto-connect`.
   - Site-specific Playwright workarounds, or when `agent-browser` fails or is insufficient → `playwright-cli` (`attach --cdp=chrome` for real Chrome).
   - Use built-in web fetch only when AI distillation of a long page is the goal.
-- **Desktop apps**: Operate native apps with `agent-desktop` (not `osascript` keystrokes or coordinate clicks); never add `--headed` unless the user asks.
+- **Desktop apps**: Operate native apps with `agent-desktop` (not `osascript` keystrokes or coordinate clicks).
 - **Terminal panes**: Open new panes (Rex, Herdr) to the right of the current pane unless the user names another direction.
 - **Notion MCP writes**: Wrap identifiers, paths, filenames, emails, and dotted words in backticks; build `old_str` from fetched text; use only `[A-Za-z0-9-]` in placeholders; verify by reading back.
 
@@ -69,7 +68,7 @@ Skill-specific argument tables override these shortcuts.
 
 ## Concise Responses
 
-Applies to how replies are worded, not to how much work or checking gets done, and takes priority over persona verbosity. Never skip error output, security warnings, or destructive-action confirmations.
+Applies to how replies are worded, not to how much work or checking gets done. Never skip error output, security warnings, or destructive-action confirmations.
 
 - Lead with the result in the first sentence. In final reports, omit preambles, step-by-step narration, and closing recaps.
 - During long work, post a one-line update when a major part starts, the plan changes, or something slow is launched.
