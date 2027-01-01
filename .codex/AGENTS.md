@@ -18,8 +18,6 @@
 ## I/O Rules
 
 - **Japanese output**: Reply in Japanese, including progress notes and reports after long tool sequences. Avoid coined words; keep English technical terms when Japanese translations are unnatural.
-- **Instruction files**: In the user's own repositories, put project instructions in `AGENTS.md` and never create `CLAUDE.md` (Claude Code would then ignore `AGENTS.md`). Write `README.md`, `AGENTS.md`, and `.claude/rules/*.md` in English.
-- **Rules and skills**: Keep text short and plain. Add only what changes behavior; rewrite an existing line instead of appending.
 - **Public repositories**: Never include personal, work-related, or secret info (real name, employer, internal IDs/URLs, tokens); use placeholders.
 - **Posts as the user**: Slack messages and GitHub comments/replies omit trailing 「。」 and separate sentences with line breaks; use bullet lists in Slack, not tables (PR descriptions and Notion pages exempt).
 - **Voice input**: User input is often voice-transcribed Japanese (SuperWhisper); silently infer intended terms and homophones without asking.
@@ -57,11 +55,16 @@ Skill-specific argument tables override these shortcuts.
   - `rm`, `cp`, `mv` are aliased with `-i`: use `command rm -f` / `command cp -f` / `command mv -f`.
   - Global mise enables idiomatic version files for Ruby only: change Node versions in `mise.toml`, never create `.node-version`.
 
+## Instructions & Skills
+
+- **Instruction files**: In the user's own repositories, put project instructions in `AGENTS.md` and never create `CLAUDE.md` (Claude Code would then ignore `AGENTS.md`). Write `README.md`, `AGENTS.md`, and `.claude/rules/*.md` in English.
+- **Writing rules and skills**: Keep text short and plain. Add only what changes behavior; rewrite a related line before adding a new one. Never write `$0`–`$9` in `SKILL.md` or `.claude/commands/*.md` (Claude Code replaces them with the skill's arguments; pass env vars and write `$(0)`/`$(1)` in `awk`).
+- **Running skills**: Run `bash <<'SCRIPT'` blocks from `SKILL.md` verbatim (update the skill first if changes are needed).
+
 ## Git & Code
 
 - **Commits & Git**: English Conventional Commits (project rules override), split into independently revertable units. Stage target paths explicitly (never `git add .` / `-A`), pass `GIT_EDITOR=true` on non-interactive rebase/merge, and never bypass Git hooks (`--no-verify`).
 - **Ruby YARD**: Add `@param`, `@return`, and `@raise` to public methods you add or modify; do not retrofit untouched methods.
-- **Skills**: Run `bash <<'SCRIPT'` blocks from `SKILL.md` verbatim (update the skill first if changes are needed). Never write `$0`–`$9` in `SKILL.md` or `.claude/commands/*.md` (Claude Code replaces them with the skill's arguments; pass env vars and write `$(0)`/`$(1)` in `awk`).
 
 ## Concise Responses
 

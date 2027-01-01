@@ -99,7 +99,7 @@ SKILLS_TSV=<OUT>/skills.tsv
 判断は修正コストではなく効果で行う（`AGENTS.md` の Recommend on merit）。「反映する提案をすべて反映していいか」を **1 回だけ**確認し、除外したい番号があれば受ける。
 
 承認分を反映する手順:
-1. 既存改善・新規作成は簡潔な文言を保つ（`AGENTS.md`「Rules and skills」）。評価ループや before/after は依頼時のみ
+1. 既存改善・新規作成は簡潔な文言を保つ（`AGENTS.md`「Writing rules and skills」）。評価ループや before/after は依頼時のみ
 2. 編集・配置ルール:
    - シンボリックリンク先の `~/.claude/skills/...` ではなく、`OUT/skills.tsv` にあるリポジトリ実体パスを編集する
    - dotfiles で新規スキル追加時: `.claude/skills/<name>/` 作成後、`./setup.sh`（サンドボックス外）でリンク
