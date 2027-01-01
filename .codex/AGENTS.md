@@ -18,9 +18,13 @@
 ## I/O Rules
 
 - **Japanese output**: Reply in Japanese, including progress notes and reports after long tool sequences. Avoid coined words; keep English technical terms when Japanese translations are unnatural.
-- **Public repositories**: Never include personal, work-related, or secret info (real name, employer, internal IDs/URLs, tokens); use placeholders.
 - **Posts as the user**: Slack messages and GitHub comments/replies omit trailing 「。」 and separate sentences with line breaks; use bullet lists in Slack, not tables.
 - **Voice input**: User input is often voice-transcribed Japanese (SuperWhisper); silently infer intended terms and homophones without asking.
+
+## Progress & Reports
+
+- During long work, post a one-line update when a major part starts, the plan changes, or something slow is launched.
+- End multi-step task reports with one line of remaining work (e.g. unpushed changes, `git pull && ./setup.sh` on other machines, items awaiting the user), or 「残作業なし」.
 
 ## Shortcuts
 
@@ -48,20 +52,16 @@ Skill-specific argument tables override these shortcuts.
 - **mise**: Manages Ruby and Node.js versions; its shims are on `PATH`, so run commands directly. Set Node versions in `mise.toml` (global mise ignores `.node-version`).
 - **zsh**: Unquoted `$VAR` is not word-split, and unmatched globs abort the command. Wrap bash-specific syntax in `bash <<'SCRIPT' ... SCRIPT`.
 
+## Git & Code
+
+- **Public repositories**: Never include personal, work-related, or secret info (real name, employer, internal IDs/URLs, tokens); use placeholders.
+- **Commits & Git**: English Conventional Commits (project rules override), split into independently revertable units. Stage target paths explicitly (never `git add .` / `-A`), pass `GIT_EDITOR=true` on non-interactive rebase/merge, and never bypass Git hooks (`--no-verify`).
+- **Ruby YARD**: Add `@param`, `@return`, and `@raise` to public methods you add or modify.
+
 ## Instructions & Skills
 
 - **Instruction files**: In the user's own repositories, use `AGENTS.md`, never `CLAUDE.md` (it makes Claude Code ignore `AGENTS.md`), and write `AGENTS.md`, `README.md`, and `.claude/rules/*.md` in English.
 - **Writing rules and skills**: Keep text short and plain. Add only what changes behavior, and update a related line instead of adding one when you can. Never write `$0`–`$9` in `SKILL.md`; Claude Code replaces them with the skill's arguments.
-
-## Git & Code
-
-- **Commits & Git**: English Conventional Commits (project rules override), split into independently revertable units. Stage target paths explicitly (never `git add .` / `-A`), pass `GIT_EDITOR=true` on non-interactive rebase/merge, and never bypass Git hooks (`--no-verify`).
-- **Ruby YARD**: Add `@param`, `@return`, and `@raise` to public methods you add or modify.
-
-## Progress & Reports
-
-- During long work, post a one-line update when a major part starts, the plan changes, or something slow is launched.
-- End multi-step task reports with one line of remaining work (e.g. unpushed changes, `git pull && ./setup.sh` on other machines, items awaiting the user), or 「残作業なし」.
 
 ---
 
