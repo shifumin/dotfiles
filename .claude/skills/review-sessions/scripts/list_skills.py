@@ -36,7 +36,6 @@ VENDORED = {
     "agent-browser",
     "agent-desktop",
     "herdr",
-    "japanese-tech-writing",
     "playwright-cli",
     "obsidian-markdown",
     "obsidian-cli",
