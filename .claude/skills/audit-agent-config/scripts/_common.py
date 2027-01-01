@@ -27,6 +27,9 @@ INLINE_COMMENT_RE = re.compile(r"(?<=\s)#.*$")
 HISTORY_NOTE = Path("001_note") / "audit-agent-config実行履歴.md"
 HISTORY_DAY_RE = re.compile(r"^- \[\[(\d{4}-\d{2}-\d{2})\]\]")
 HISTORY_ENTRY_RE = re.compile(r"^  - (単発|定期|全件)[^:：]*[:：](.*)$")
+HISTORY_FILE_AUDIT_RE = re.compile(
+    r"`([^`/]+)`[ \t]+(`[^`]*[/.][^`]*`(?:(?:\s*[・,、]\s*|[ \t]+)`[^`]*[/.][^`]*`)*)"
+)
 
 
 @dataclass
@@ -236,21 +239,32 @@ def find_history_note(workspace: Path | None) -> Path | None:
     return None
 
 
-def load_audit_dates(note: Path | None) -> tuple[dict[str, str], dict[str, str]]:
-    """Return the latest audit date per skill and per repository, read from the note's entry headings."""
+def load_audit_dates(
+    note: Path | None,
+) -> tuple[dict[str, str], dict[str, str], dict[tuple[str, str], str]]:
+    """Return the latest audit date per skill, repository, and (repo, relative_path) from the note."""
     skills: dict[str, str] = {}
     repos: dict[str, str] = {}
+    files: dict[tuple[str, str], str] = {}
     if note is None or not note.is_file():
-        return skills, repos
+        return skills, repos, files
     day = ""
     for line in note.read_text(encoding="utf-8", errors="replace").splitlines():
         if m := HISTORY_DAY_RE.match(line):
             day = m.group(1)
         elif day and (m := HISTORY_ENTRY_RE.match(line)):
-            bucket = skills if m.group(1) == "単発" else repos
-            for name in re.findall(r"`([^`]+)`", m.group(2).split("（")[0]):
-                bucket[name] = max(bucket.get(name, ""), day)
-    return skills, repos
+            head = m.group(2).split("（")[0]
+            if m.group(1) == "単発" and (fms := list(HISTORY_FILE_AUDIT_RE.finditer(head))):
+                for fm in fms:
+                    repo = fm.group(1)
+                    for rel in re.findall(r"`([^`]+)`", fm.group(2)):
+                        key = (repo, rel.removeprefix("./").strip("/"))
+                        files[key] = max(files.get(key, ""), day)
+            else:
+                bucket = skills if m.group(1) == "単発" else repos
+                for name in re.findall(r"`([^`]+)`", head):
+                    bucket[name] = max(bucket.get(name, ""), day)
+    return skills, repos, files
 
 
 def load_skill_lock_names(agents_home: Path | None = None) -> set[str]:

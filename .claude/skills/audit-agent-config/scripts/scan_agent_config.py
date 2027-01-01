@@ -639,11 +639,19 @@ def latest_audit_ts(
     stored_ts: float | None,
     skill_audits: dict[str, str],
     repo_audits: dict[str, str],
+    file_audits: dict[tuple[str, str], str] | None = None,
 ) -> float | None:
     """Latest of the stored baseline and the history note's dates, each of which covers its whole day."""
-    days = [repo_audits.get(Path(scope_key).name, "")]
+    repo_name = Path(scope_key).name
+    days = [repo_audits.get(repo_name, "")]
     if cand.skill_dir is not None:
         days.append(skill_audits.get(cand.skill_dir.name, ""))
+    if file_audits and scope_key != GLOBAL_SCOPE_KEY:
+        try:
+            rel = cand.path.relative_to(scope_key).as_posix()
+            days.append(file_audits.get((repo_name, rel), ""))
+        except ValueError:
+            pass
     stamps = [ts + 86400 for d in days if (ts := parse_iso_ts(d)) is not None]
     if stored_ts is not None:
         stamps.append(stored_ts)
@@ -824,11 +832,13 @@ def main(argv: list[str] | None = None) -> int:
     since_for_scope, mode_label = resolve_since_resolver(args.since, args.all, state_data)
     skill_audits: dict[str, str] = {}
     repo_audits: dict[str, str] = {}
+    file_audits: dict[tuple[str, str], str] = {}
     if not args.since and not args.all:
         note = Path(args.history_note).expanduser() if args.history_note else find_history_note(workspace)
-        skill_audits, repo_audits = load_audit_dates(note)
-        if skill_audits or repo_audits:
-            mode_label += f",history-note:{max([*skill_audits.values(), *repo_audits.values()])}"
+        skill_audits, repo_audits, file_audits = load_audit_dates(note)
+        all_dates = [*skill_audits.values(), *repo_audits.values(), *file_audits.values()]
+        if all_dates:
+            mode_label += f",history-note:{max(all_dates)}"
     non_git_roots = [r for r in ([workspace] if workspace else []) + extra_roots if r.is_dir() and not git_helper.repo_root(r)]
     memory_hints = [] if args.no_memory else collect_memory_hints(claude_home)
     settings_hints = (
@@ -847,7 +857,9 @@ def main(argv: list[str] | None = None) -> int:
         scope_key = scope_key_for_path(cand.path, git_helper, non_git_roots)
         res = analyze_file(
             cand,
-            since_ts=latest_audit_ts(cand, scope_key, since_for_scope(scope_key), skill_audits, repo_audits),
+            since_ts=latest_audit_ts(
+                cand, scope_key, since_for_scope(scope_key), skill_audits, repo_audits, file_audits
+            ),
             git_helper=git_helper,
             include_generated=args.include_generated,
         )

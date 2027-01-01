@@ -805,7 +805,7 @@ def main(argv: list[str] | None = None) -> int:
     skills = collect_skills(roots)
     known_names = {s["name"] for s in skills}
     note = Path(args.history_note).expanduser() if args.history_note else find_history_note(find_repo_root(Path.cwd()))
-    skill_audits, _ = load_audit_dates(note)
+    skill_audits, _, _ = load_audit_dates(note)
     for s in skills:
         s["last_audit"] = skill_audits.get(s["dir_name"], "")
 

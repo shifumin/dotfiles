@@ -291,6 +291,30 @@ class TestScanAgentConfig(unittest.TestCase):
         _, out_repo, _ = run_scan(*flags)
         self.assertIn("CLEAN:", out_repo)
 
+        # Single-file and multi-path entries match only (repo, relative_path); pathless headings stay ignored
+        other = self.base / "other-repo"
+        other.mkdir()
+        subprocess.run(["git", "-C", str(other), "init", "-q"], check=True)
+        for r in (repo, other):
+            (r / ".claude" / "rules").mkdir(parents=True, exist_ok=True)
+            (r / ".claude" / "rules" / "shell.md").write_text("# Shell\nClean.\n", encoding="utf-8")
+        (other / "AGENTS.md").write_text("# Other\nClean.\n", encoding="utf-8")
+
+        note.write_text(
+            f"- [[{today}]]\n"
+            "  - 単発リファクタ: `my-repo` `AGENTS.md`（`111aaaa`）\n"
+            "  - 単発リファクタ: `my-repo` `.claude/settings.json`・`.claude/rules/shell.md`（`222bbbb`）\n"
+            "  - 単発リファクタ: `other-repo` の hooks 3 本（`333cccc`）\n",
+            encoding="utf-8",
+        )
+        code_f, out_f, err_f = run_scan(*flags, "--extra-root", str(other), "--json")
+        self.assertEqual(code_f, 0, err_f)
+        changed_paths = {Path(item["path"]) for item in json.loads(out_f)["items"] if item["changed"]}
+        self.assertNotIn((repo / "AGENTS.md").resolve(), changed_paths)
+        self.assertNotIn((repo / ".claude" / "rules" / "shell.md").resolve(), changed_paths)
+        self.assertIn((other / "AGENTS.md").resolve(), changed_paths)
+        self.assertIn((other / ".claude" / "rules" / "shell.md").resolve(), changed_paths)
+
     def test_memory_hints_and_invalid_since_error(self) -> None:
         mem_dir = self.claude_home / "projects" / "proj-a" / "memory"
         mem_dir.mkdir(parents=True)
@@ -636,6 +660,7 @@ class TestSkillInventory(unittest.TestCase):
         note.write_text(
             "- [[2026-12-20]]\n"
             "  - 単発リファクタ: `alpha`・`pull`（`repo` `abc1234`）\n"
+            "  - 単発リファクタ: `repo` `AGENTS.md`（`def5678`）\n"
             "    - 見送り: `push`\n"
             "- [[2026-12-01]]\n"
             "  - 単発リファクタ: `beta-helper`（変更なし）\n"
