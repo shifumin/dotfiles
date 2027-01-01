@@ -96,7 +96,7 @@ SKILLS_TSV=<OUT>/skills.tsv
 
 ## Phase 5 — 承認と反映
 
-判断は修正コストではなく効果で行う（`AGENTS.md` Principle 3）。「反映する提案をすべて反映していいか」を **1 回だけ**確認し、除外したい番号があれば受ける。
+判断は修正コストではなく効果で行う（`AGENTS.md` の Recommend on merit）。「反映する提案をすべて反映していいか」を **1 回だけ**確認し、除外したい番号があれば受ける。
 
 承認分を反映する手順:
 1. 既存改善・新規作成は簡潔な文言を保つ（`AGENTS.md`「Rules and skills」）。評価ループや before/after は依頼時のみ
