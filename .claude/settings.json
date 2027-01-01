@@ -58,6 +58,7 @@
   "skillOverrides": {
     "auto-mode-setup": "off"
   },
+  "skillListingBudgetFraction": 0.02,
   "hooks": {
     "PreToolUse": [
       {
