@@ -43,7 +43,6 @@ Skill-specific argument tables override these shortcuts.
   - Site-specific Playwright workarounds, or when `agent-browser` fails or is insufficient → `playwright-cli` (`attach --cdp=chrome` for real Chrome).
 - **Desktop apps**: Operate native apps with `agent-desktop` (not `osascript` keystrokes or coordinate clicks).
 - **Terminal panes**: Open new panes (Rex, Herdr) to the right of the current pane unless the user names another direction.
-- **Notion MCP writes**: Wrap identifiers, paths, filenames, emails, and dotted words in backticks; build `old_str` from fetched text; use only `[A-Za-z0-9-]` in placeholders; verify by reading back.
 
 ## Shell Commands
 
