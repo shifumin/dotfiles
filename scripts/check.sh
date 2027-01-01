@@ -83,7 +83,8 @@ for skill_md in sorted(Path(".claude/skills").glob("*/SKILL.md")):
     if hits:
         print(
             f"SLASH ARG ERROR: {skill_md}: contains {', '.join(hits)} "
-            "(stripped by Claude Code slash-command expansion)",
+            "(Claude Code replaces them with the skill's arguments; pass env vars, "
+            "write $(0)/$(1) in awk, or move the code to scripts/)",
             file=sys.stderr,
         )
         errors += 1

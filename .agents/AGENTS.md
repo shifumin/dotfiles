@@ -44,8 +44,7 @@ Skill-specific argument tables override these shortcuts.
 ## Instructions & Skills
 
 - **Instruction files**: In the user's own repositories, put project instructions in `AGENTS.md` and never create `CLAUDE.md` (Claude Code would then ignore `AGENTS.md`). Write `README.md`, `AGENTS.md`, and `.claude/rules/*.md` in English.
-- **Writing rules and skills**: Keep text short and plain. Add only what changes behavior; rewrite a related line before adding a new one. Never write `$0`–`$9` in `SKILL.md` or `.claude/commands/*.md` (Claude Code replaces them with the skill's arguments; pass env vars and write `$(0)`/`$(1)` in `awk`).
-- **Running skills**: Run `bash <<'SCRIPT'` blocks from `SKILL.md` verbatim (update the skill first if changes are needed).
+- **Writing rules and skills**: Keep text short and plain. Add only what changes behavior, and update a related line instead of adding one when you can. Never write `$0`–`$9` in `SKILL.md`; Claude Code replaces them with the skill's arguments.
 
 ## Git & Code
 
