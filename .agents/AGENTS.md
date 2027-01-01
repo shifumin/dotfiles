@@ -34,7 +34,6 @@ Skill-specific argument tables override these shortcuts.
   - Real Chrome (logged-in sites / company SSO, e.g. Google Docs/Sheets — check there before asking the user for downloads) → `agent-browser --auto-connect`.
   - Site-specific Playwright workarounds, or when `agent-browser` fails or is insufficient → `playwright-cli` (`attach --cdp=chrome` for real Chrome).
 - **Desktop apps**: Operate native apps with `agent-desktop` (not `osascript` keystrokes or coordinate clicks).
-- **Terminal panes**: Open new panes (Rex, Herdr) to the right of the current pane unless the user names another direction.
 
 ## Shell Commands
 
@@ -43,7 +42,7 @@ Skill-specific argument tables override these shortcuts.
 
 ## Instructions & Skills
 
-- **Instruction files**: In the user's own repositories, put project instructions in `AGENTS.md` and never create `CLAUDE.md` (Claude Code would then ignore `AGENTS.md`). Write `README.md`, `AGENTS.md`, and `.claude/rules/*.md` in English.
+- **Instruction files**: In the user's own repositories, use `AGENTS.md`, never `CLAUDE.md` (it makes Claude Code ignore `AGENTS.md`), and write `AGENTS.md`, `README.md`, and `.claude/rules/*.md` in English.
 - **Writing rules and skills**: Keep text short and plain. Add only what changes behavior, and update a related line instead of adding one when you can. Never write `$0`–`$9` in `SKILL.md`; Claude Code replaces them with the skill's arguments.
 
 ## Git & Code
