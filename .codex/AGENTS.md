@@ -31,6 +31,7 @@
 Skill-specific argument tables override these shortcuts.
 
 - `ba` — Before/After format for proposed changes.
+- `dw` — Delegate work: hand the task to another agent with `delegate-work`, investigating first and asking only what blocks the brief.
 - `k` — Kaizen: reflect on the session and apply improvements to rules, skills, or workflows.
 - `q` — Question: ask clarifying questions (use a structured question tool when available) until ambiguities are resolved, then wait for confirmation.
 - `r` — Recommended: proceed with the recommended option.
