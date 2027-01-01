@@ -31,7 +31,6 @@ Skill-specific argument tables override these shortcuts.
 - `k` — Kaizen: reflect on the session and apply improvements to rules, skills, or workflows.
 - `q` — Question: ask clarifying questions (use a structured question tool when available) until ambiguities are resolved, then wait for confirmation.
 - `r` — Recommended: proceed with the recommended option.
-- `rr` — Remove Redundancy: trim duplicates and padding from the target (or last edited) file, keeping distinct rationales, and report what changed.
 - `y` — YES / Done / Continue: interpret from context and proceed; after an error or interruption, resume from where it stopped.
 - `z` — Zero-base: disregard the current approach and back-cast from the ideal state.
 
