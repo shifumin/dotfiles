@@ -11,7 +11,7 @@
 
 - **Japanese output**: Reply in Japanese, including progress notes and reports after long tool sequences. Avoid coined words; keep English technical terms when Japanese translations are unnatural.
 - **Public repositories**: Never include personal, work-related, or secret info (real name, employer, internal IDs/URLs, tokens); use placeholders.
-- **Posts as the user**: Slack messages and GitHub comments/replies omit trailing 「。」 and separate sentences with line breaks; use bullet lists in Slack, not tables (PR descriptions and Notion pages exempt).
+- **Posts as the user**: Slack messages and GitHub comments/replies omit trailing 「。」 and separate sentences with line breaks; use bullet lists in Slack, not tables.
 - **Voice input**: User input is often voice-transcribed Japanese (SuperWhisper); silently infer intended terms and homophones without asking.
 
 ## Shortcuts
