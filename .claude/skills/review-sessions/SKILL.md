@@ -102,8 +102,9 @@ SKILLS_TSV=<OUT>/skills.tsv
 1. 既存改善・新規作成は簡潔な文言を保つ（`AGENTS.md`「Writing rules and skills」）。評価ループや before/after は依頼時のみ
 2. 編集・配置ルール:
    - シンボリックリンク先の `~/.claude/skills/...` ではなく、`OUT/skills.tsv` にあるリポジトリ実体パスを編集する
-   - dotfiles で新規スキル追加時: `.claude/skills/<name>/` 作成後、`./setup.sh`（サンドボックス外）でリンク
-   - 個人 vault で追加・改名・削除時: `.claude/skills/<name>/` 変更後、`.agents/sync-skills.sh` を実行して `.agents/` も一緒にコミット
+   - dotfiles: スキルの追加・改名・削除時は `./setup.sh`（サンドボックス外）でリンクを更新する。コミット前に `./scripts/check.sh` を通す
+   - 個人 vault: スキルの追加・改名・削除・frontmatter 編集時は `./.agents/sync-skills.sh` を実行し、`.agents/` の変更も一緒にコミットする
+   - 改名・削除時は、リポジトリ内の旧名の参照も更新する（日付付きの記録は残す）
 3. 反映完了後、`command rm -rf "$OUT"` で一時ディレクトリを削除する（反映対象なしで終了するときも同様）
 4. コミット・push は、編集先の指示書に決まりがあればそれに従い、なければユーザー確認を取ってから行う。今回変えたファイルだけを明示パスでステージし、Conventional Commits で書く
 
