@@ -122,7 +122,7 @@ description: "git 管理下のエージェント設定・指示書（Skill / Rul
 - **Rule / 指示書 / Output Style**:
   - 生成物があるリポジトリでは再生成とドリフト検証を行う（`dotfiles` の `.agents/AGENTS.md` / `.claude/output-styles/*.md` 更新時は `.codex/build-agents.sh` と `--check`）
 - **Skill / スクリプト**:
-  - `name` をディレクトリ名と一致させ、`description` に `: ` や `#` を含む場合はダブルクォートで囲む。変更後は厳格な YAML 検証を通す（`dotfiles` は `./scripts/validate-skill-frontmatter.sh`、個人 vault は `./.agents/sync-skills.sh --check`）
+  - `name` をディレクトリ名と一致させ、`description` に `: ` や `#` を含む場合はダブルクォートで囲む。変更後は検証を通す（`dotfiles` は `./scripts/check.sh`、個人 vault は `./.agents/sync-skills.sh --check`）
   - スキルの追加・改名・削除時はリンク同期（`dotfiles` は `./setup.sh`、個人 vault は `.agents/sync-skills.sh`）とリポジトリ全体の旧名 `grep` を行い、改名時は履歴ノートの見出し行も新名へ更新する
   - 読み取り・集計・検出をするスクリプトを直したら、実物のデータ（読むだけ。外部サービスは公開情報の読み取りだけ）で変更前と変更後の出力を比べる。どの実物でも差が出ず、実際に起きた記録も無い修正は、想定だけの備えとして取り込まない。比べられなかったときは、その旨を報告に書く
   - 新設・変更したスクリプトには `chmod +x` を付け、構文チェック（`bash -n` / `/usr/bin/env python3 -B -I -c "import ast, pathlib; ..."`）と、変更した動作の確認（実行またはテスト）を行う
